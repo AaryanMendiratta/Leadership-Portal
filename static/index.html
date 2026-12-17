@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forecast Inputs | Viscadia Monthly Performance Report</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="band">
+  <div class="title">Viscadia Monthly Performance Report</div>
+  <div class="tools">
+    <label class="lbl">Actuals through
+      <select id="actualsSel"></select>
+    </label>
+    <button class="btn" id="uploadBtn">Upload Excel</button>
+    <button class="btn" id="exportBtn">Export Excel</button>
+    <input type="file" id="fileInput" accept=".xlsx,.xlsm" hidden>
+  </div>
+</header>
+<nav class="tabs" id="tabs">
+  <button data-tab="invoices">1. Invoice Data</button>
+  <button data-tab="inputs">2. Forecast Inputs</button>
+  <button data-tab="proj" class="on">3. Monthly Projections</button>
+  <button data-tab="sob">4. Source of Business</button>
+</nav>
+<main>
+  <section id="tab-invoices" class="pane"></section>
+  <section id="tab-inputs" class="pane"></section>
+  <section id="tab-proj" class="pane on"></section>
+  <section id="tab-sob" class="pane"></section>
+</main>
+<dialog id="namesDlg"><form method="dialog"><h3>Leader names</h3><div id="namesBody"></div>
+  <div class="dlgBtns"><button class="btn" value="cancel">Cancel</button><button class="btn red" id="namesSave" value="ok">Save</button></div></form></dialog>
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+sample
+tools
+uploads
+*.db
+__pycache__
+Dockerfile
+README.md
