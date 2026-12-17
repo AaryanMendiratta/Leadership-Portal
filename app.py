@@ -19,6 +19,9 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 DB_URL = os.environ.get("DATABASE_URL", f"sqlite:///{os.path.join(BASE, 'portal.db')}")
 if DB_URL.startswith("postgres://"):
     DB_URL = DB_URL.replace("postgres://", "postgresql://", 1)
+if DB_URL.startswith("postgresql://"):          # newer SQLAlchemy defaults to psycopg 3; we install psycopg2
+    DB_URL = DB_URL.replace("postgresql://", "postgresql+psycopg2://", 1)
+DB_URL = DB_URL.replace("&channel_binding=require", "").replace("channel_binding=require&", "")
 UPLOAD_DIR = os.environ.get("UPLOAD_DIR", os.path.join(BASE, "uploads"))
 S3_BUCKET = os.environ.get("S3_BUCKET")
 try:   # default leader names for the owner codes; names typed on the portal override these
