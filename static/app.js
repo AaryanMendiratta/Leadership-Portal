@@ -23,7 +23,23 @@ async function api(url, opts) {
 const send = (m, url, body) => api(url, {method: m, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
 const ownerLabel = o => S.owner_names[o] ? `${o} - ${S.owner_names[o]}` : o;
 
-async function load() { S = await api("/api/state"); buildIdx(); }
+/* invoice numbers for the breakup tables: taken from the state, or read from Invoice Data when the backend does not send them */
+async function ensureInv() {
+  if (S.inv_lite && S.inv_lite.length) return;
+  try {
+    const fy = +fyOf(), inv = [], exp = [];
+    for (const kind of ["npf", "expense"]) {
+      const r = await api(`/api/invoices?kind=${kind}&year=${fy}&per=1000`);
+      (r.rows || []).forEach(x => {
+        const o = {n: x.invoice, po: (x.po || x.po_mapped || "").trim(), a: x.amount || 0, d: x.date || "", c: x.client || ""};
+        if (kind === "npf" && x.month_no) inv.push({...o, ym: `${x.allocation}-${String(x.month_no).padStart(2, "0")}`});
+        else if (kind === "expense" && /^\d{4}-\d{2}$/.test(x.month || "")) exp.push({...o, ym: x.month});
+      });
+    }
+    S.inv_lite = inv; if (!(S.exp_lite && S.exp_lite.length)) S.exp_lite = exp;
+  } catch (e) { S.inv_lite = S.inv_lite || []; }
+}
+async function load() { S = await api("/api/state"); await ensureInv(); buildIdx(); }
 
 // ---------------------------------------------------------------- shell
 function setActualsSelect() {
@@ -155,7 +171,7 @@ async function onInputChange(e) {
   try {
     await send("PUT", "/api/engagements/" + id, patch);
     if (i.dataset.m) en.months[i.dataset.m] = v; else en[i.dataset.k] = v;
-    const fresh = await api("/api/state"); S = fresh; buildIdx();
+    const fresh = await api("/api/state"); S = fresh; await ensureInv(); buildIdx();
     refreshBlockCells(tr.closest(".block"));
     if (i.dataset.k === "status") i.closest("td").className = "id st-" + String(v).replace(/ /g, "");
     toast("Saved");
@@ -321,7 +337,7 @@ function filterControls(pre) {
   const chips = `<div class="chips"><div><span class="chl">Client</span><button class="chip ${P.client === "__all" ? "on" : ""}" data-cl="__all">All clients</button>${cl.map(c => `<button class="chip ${c === P.client ? "on" : ""}" data-cl="${esc(c)}">${esc(c)}</button>`).join("")}</div>
     ${P.client === "__all" ? "" : `<div><span class="chl">Project</span><button class="chip ${P.project === "__all" ? "on" : ""}" data-pj="__all">All projects</button>${pj.map(e => `<button class="chip ${String(e.id) === P.project ? "on" : ""}" data-pj="${esc(e.id)}" title="${esc(e.engagement || "")}">${esc((e.engagement || "(no name)").slice(0, 46))}${e.po ? " &middot; " + esc(e.po.slice(0, 14)) : ""}</button>`).join("")}</div>`}</div>`;
   return {
-    chips,
+    chips: "",
     include: `<div><b>Include in forecast</b><label><input type="checkbox" checked disabled> Secured</label>
       <label><input type="checkbox" id="${pre}Prob" ${P.probable ? "checked" : ""}> Probable</label><label><input type="checkbox" id="${pre}Poss" ${P.possible ? "checked" : ""}> Possible</label></div>`,
     fees: `<div title="${esc(feeNote())}"><b>Fees</b><label><input type="radio" name="${pre}Fees" value="pf" ${P.fees === "pf" ? "checked" : ""}> Professional fees</label><label><input type="radio" name="${pre}Fees" value="total" ${P.fees === "total" ? "checked" : ""}> Total fees</label></div>`,
@@ -642,8 +658,6 @@ function sobDetail(mode) {
   $("#sobDetail").innerHTML = `<div class="chartbox" style="margin-top:12px"><div class="bar" style="margin-bottom:6px"><h3 style="margin:0">Engagement to SOB mapping: ${ylab(y, d)} (${rows.length} POs, ${usd(tot)})</h3><span class="sp"></span>
    <label class="lbl">Client <select id="sbCl"><option value="__all">All clients</option>${clients.map(c => `<option value="${esc(c)}" ${c === SB.client ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
    <label class="lbl">Project <select id="sbPj" ${SB.client === "__all" ? "disabled" : ""}><option value="__all">All projects</option>${projs.map(r => `<option value="${esc(projKey(r))}" ${projKey(r) === SB.project ? "selected" : ""}>${esc((r.engagement || "(no name)").slice(0, 60))}</option>`).join("")}</select></label></div>
-   <div class="chips" style="margin:6px 0"><div><span class="chl">Client</span><button class="chip ${SB.client === "__all" ? "on" : ""}" data-scl="__all">All clients</button>${clients.map(c => `<button class="chip ${c === SB.client ? "on" : ""}" data-scl="${esc(c)}">${esc(c)}</button>`).join("")}</div>
-    ${SB.client === "__all" ? "" : `<div><span class="chl">Project</span><button class="chip ${SB.project === "__all" ? "on" : ""}" data-spj="__all">All projects</button>${projs.map(r => `<button class="chip ${projKey(r) === SB.project ? "on" : ""}" data-spj="${esc(projKey(r))}">${esc((r.engagement || "(no name)").slice(0, 46))}${r.po ? " &middot; " + esc(r.po.slice(0, 14)) : ""}</button>`).join("")}</div>`}</div>
    <div class="scroll" style="max-height:380px"><table class="xl"><thead><tr><th style="text-align:left;min-width:150px">Client</th><th style="min-width:280px">Engagement</th><th>PO #</th><th>Customer type</th><th>SOB bucket</th><th>Total ($)</th></tr></thead><tbody>
    ${rows.map(r => `<tr><td class="id">${esc(r.cname)}</td><td>${esc(r.engagement)}</td><td>${esc(r.po)}</td><td>${esc(r.ctype)}</td><td>${Object.keys(r.buckets).map(b => esc(b) + (Object.keys(r.buckets).length > 1 ? " " + Math.round(r.buckets[b] / r.total * 100) + "%" : "")).join(" / ")}</td><td class="num">${usd(r.total)}</td></tr>`).join("")}
    <tr class="tot"><td>Total</td><td></td><td></td><td></td><td></td><td class="num">${usd(tot)}</td></tr></tbody></table></div></div>`;
