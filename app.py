@@ -661,10 +661,14 @@ def sob_compute(conn, probable=False, possible=False):
         cy[r.client][r.year] += r.amount or 0
         canon[_norm(r.client)] = r.client
 
-    def fy_amount(e):
+    nxt = fy + 1 if any(m.startswith(str(fy + 1)) for m in months) else None   # next year (forecast only, e.g. Jan-Jun 2027)
+    cur_years = [fy] + ([nxt] if nxt else [])
+
+    def fy_amount(e, yr=None):
+        yr = yr or fy
         tot = 0.0
         for m in months:
-            if not m.startswith(str(fy)):
+            if not m.startswith(str(yr)):
                 continue
             v = e["months"].get(m, 0) or 0
             if actuals and m <= actuals:
@@ -686,51 +690,64 @@ def sob_compute(conn, probable=False, possible=False):
         type_clients[y][(r.ctype or "Not mapped", r.client)] += r.total or 0
         detail.append({"year": y, "po": r.po, "engagement": r.engagement, "client": r.client, "ctype": r.ctype or "Not mapped",
                        "total": r.total or 0, "buckets": {b: (r.total or 0) * p for b, p in zip(BUCKETS, pct) if p}})
-    # current year: engagements (actuals + selected forecast) mapped through the PO map
-    unmapped, client_fy, unknown_type = [], defaultdict(float), defaultdict(float)
-    for e in rows:
-        amt = fy_amount(e)
-        if not amt:
-            continue
-        key = _po_key(e)
-        r = pos.get((fy, key)) or pos.get((fy, "ENG:%s" % e["id"]))
-        cname = _canon(e["client"], canon) or e["client"]
-        client_fy[cname] += amt
-        ct = (r.ctype if r and r.ctype else None) or ctypes[fy].get(_norm(e["client"])) or ctypes[fy].get(_norm(cname))
-        if not ct:
-            for kk, vv in ctypes[fy].items():
-                if len(kk) >= 4 and (kk.startswith(_norm(e["client"])) or _norm(e["client"]).startswith(kk)):
-                    ct = vv
-                    break
-        if not ct:
-            unknown_type[e["client"]] += amt
-        ct = ct or "Not mapped"
-        if r:
-            pct = [getattr(r, c) or 0 for c in BUCKET_COLS]
-            bk = {b: amt * p for b, p in zip(BUCKETS, pct) if p}
-            lost = amt - sum(bk.values())
-            if lost > 0.5:
-                bk["Not yet allocated"] = lost
-        else:
-            bk = {"Not yet allocated": amt}
-            unmapped.append({"key": key, "po": e["po"], "client": e["client"], "engagement": e["engagement"], "status": e["status"], "amount": amt})
-        for b, v in bk.items():
-            by_bucket[fy][b] += v
-        by_type[fy][ct] += amt
-        type_clients[fy][(ct, cname)] += amt
-        detail.append({"year": fy, "po": e["po"], "engagement": e["engagement"], "client": e["client"], "ctype": ct, "total": amt, "buckets": bk})
+    # current year (and next year's forecast): engagements (actuals + selected forecast) mapped through the PO map
+    unmapped, unknown_type = [], defaultdict(float)
+    client_fy = defaultdict(lambda: defaultdict(float))
+    for yy in cur_years:
+        for e in rows:
+            amt = fy_amount(e, yy)
+            if not amt:
+                continue
+            key = _po_key(e)
+            r = pos.get((yy, key)) or pos.get((yy, "ENG:%s" % e["id"])) or (pos.get((fy, key)) if yy != fy else None)
+            cname = _canon(e["client"], canon) or e["client"]
+            client_fy[yy][cname] += amt
+            ct = (r.ctype if r and r.ctype else None) or ctypes[fy].get(_norm(e["client"])) or ctypes[fy].get(_norm(cname))
+            if not ct:
+                for kk, vv in ctypes[fy].items():
+                    if len(kk) >= 4 and (kk.startswith(_norm(e["client"])) or _norm(e["client"]).startswith(kk)):
+                        ct = vv
+                        break
+            if not ct and yy == fy:
+                unknown_type[e["client"]] += amt
+            ct = ct or "Not mapped"
+            if r:
+                pct = [getattr(r, c) or 0 for c in BUCKET_COLS]
+                bk = {b: amt * p for b, p in zip(BUCKETS, pct) if p}
+                lost = amt - sum(bk.values())
+                if lost > 0.5:
+                    bk["Not yet allocated"] = lost
+            else:
+                bk = {"Not yet allocated": amt}
+                if yy == fy:
+                    unmapped.append({"key": key, "po": e["po"], "client": e["client"], "engagement": e["engagement"], "status": e["status"], "amount": amt})
+            for b, v in bk.items():
+                by_bucket[yy][b] += v
+            by_type[yy][ct] += amt
+            type_clients[yy][(ct, cname)] += amt
+            detail.append({"year": yy, "po": e["po"], "engagement": e["engagement"], "client": e["client"], "ctype": ct, "total": amt, "buckets": bk})
+    # earlier years with no PO map (2022): client totals from the Client Summary, not allocated to buckets
+    for y0 in range(2022, min(y for (y, _) in pos) if pos else fy):
+        for c, vals in cy.items():
+            v = vals.get(y0, 0) or 0
+            if v <= 0.5:
+                continue
+            by_bucket[y0]["Not yet allocated"] += v
+            by_type[y0]["Not mapped"] += v
+            type_clients[y0][("Not mapped", c)] += v
+            detail.append({"year": y0, "po": "", "engagement": "Client total (no PO-level mapping before 2023)", "client": c, "ctype": "Not mapped", "total": v, "buckets": {"Not yet allocated": v}})
     # aggregate unmapped rows by key
     um = {}
     for u in unmapped:
         o = um.setdefault(u["key"], {**u, "amount": 0.0}); o["amount"] += u["amount"]
     # new vs continuing clients
-    for c, v in client_fy.items():
-        cy[c][fy] = v
-    for c in list(cy):
-        for y in list(cy[c]):
-            if y == fy and c not in client_fy:
-                cy[c][y] = 0
-    years = list(range(2022, fy + 1))
+    for yy in cur_years:
+        for c, v in client_fy[yy].items():
+            cy[c][yy] = v
+        for c in list(cy):
+            if c not in client_fy[yy]:
+                cy[c][yy] = 0
+    years = list(range(2022, cur_years[-1] + 1))
 
     def billed(c, y):
         return (cy[c].get(y, 0) or 0) > 0.5
@@ -752,7 +769,7 @@ def sob_compute(conn, probable=False, possible=False):
     for d_ in detail:
         by_client[d_["year"]][d_["cname"]] += d_["total"]
     tc = {y: {t: sorted(([c, v] for (tt, c), v in type_clients[y].items() if tt == t and v > 0.5), key=lambda x: -x[1]) for t in TYPES + ["Not mapped"]} for y in type_clients}
-    return {"fy": fy, "years": [y for y in sorted(by_bucket)], "cy_years": years, "buckets": BUCKETS + ["Not yet allocated"], "types": TYPES + ["Not mapped"],
+    return {"fy": fy, "next_year": nxt, "years": [y for y in sorted(by_bucket)], "cy_years": years, "buckets": BUCKETS + ["Not yet allocated"], "types": TYPES + ["Not mapped"],
             "by_bucket": {y: dict(v) for y, v in by_bucket.items()}, "by_type": {y: dict(v) for y, v in by_type.items()},
             "type_clients": tc, "retention": ret, "by_client": {y: dict(v) for y, v in by_client.items()}, "detail": detail, "unmapped": sorted(um.values(), key=lambda x: -x["amount"]),
             "unknown_type": sorted(([c, v] for c, v in unknown_type.items()), key=lambda x: -x[1]),

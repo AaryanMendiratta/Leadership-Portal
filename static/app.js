@@ -594,22 +594,21 @@ function renderReview() {
 }
 
 // ---------------------------------------------------------------- Tab 5: Source of Business
-const SB = {view: "bucket", year: null, data: null, client: "__all", project: "__all"};
+const SB = {view: "client", year: null, data: null, client: "__all", project: "__all"};
 const BCOL = {"Cycle Support": C.red, "Models": C.grey, "MR": C.teal, "Platforms": C.gold, "BD&L": C.blue, "Not yet allocated": "#D9D9D9"};
 const TCOL = {"Top 50": C.red, "Spec Pharma": C.grey, "Emerging": C.teal, "Not mapped": "#D9D9D9"};
 async function renderSob() {
   const p = $("#tab-sob"), fy = fyOf();
   SB.data = await api(`/api/sob?probable=${P.probable ? 1 : 0}&possible=${P.possible ? 1 : 0}`);
   const d = SB.data;
-  d.years = d.years.filter(y => y >= 2025); d.cy_years = d.cy_years.filter(y => y >= 2025);   // Source of Business starts from 2025, like the date range
   if (!SB.year || !d.cy_years.includes(+SB.year)) SB.year = d.fy;
   const inc = ["Secured", P.probable && "Probable", P.possible && "Possible"].filter(Boolean).join(" + ");
   const noData = !d.years.length;
-  p.innerHTML = `<div class="bar"><h2>Source of Business ${d.cy_years[0] === 2022 ? "2023" : d.years[0]}-${fy}</h2><span class="sp"></span>
-    <span class="note">Professional fees before discounts, excluding T&E and pass-through. ${fy} = actuals through ${mlab(S.actuals)} + ${inc}.</span></div>
+  p.innerHTML = `<div class="bar"><h2>Source of Business ${d.years[0]}-${d.years[d.years.length - 1]}</h2><span class="sp"></span>
+    <span class="note">Professional fees before discounts, excluding T&E and pass-through. ${fy} = actuals through ${mlab(S.actuals)} + ${inc}.${d.next_year ? ` ${d.next_year} = forecast only (${inc}).` : ""} 2022 is client-level only (no PO mapping).</span></div>
     <div class="ctl"><div><b>Include in ${fy}</b><label><input type="checkbox" checked disabled> Secured</label>
       <label><input type="checkbox" id="sProb" ${P.probable ? "checked" : ""}> Probable</label><label><input type="checkbox" id="sPoss" ${P.possible ? "checked" : ""}> Possible</label></div>
-      <div class="pills"><button data-v="bucket" class="${SB.view === "bucket" ? "on" : ""}">4a. Type of engagement</button><button data-v="ctype" class="${SB.view === "ctype" ? "on" : ""}">4b. Top 50 / Spec Pharma / Emerging</button><button data-v="newcont" class="${SB.view === "newcont" ? "on" : ""}">4c. New vs continuing clients</button><button data-v="client" class="${SB.view === "client" ? "on" : ""}">4d. Revenue by client</button></div></div>
+      <div class="pills"><button data-v="client" class="${SB.view === "client" ? "on" : ""}">4a. Revenue by client</button><button data-v="bucket" class="${SB.view === "bucket" ? "on" : ""}">4b. Type of engagement</button><button data-v="ctype" class="${SB.view === "ctype" ? "on" : ""}">4c. Top 50 / Spec Pharma / Emerging</button><button data-v="newcont" class="${SB.view === "newcont" ? "on" : ""}">4d. New vs continuing clients</button></div></div>
     ${noData ? `<div class="empty">No Source of Business data yet. Upload the workbook that contains the "SOB PO Map" and "Client Summary" sheets.</div>` : `<div id="sobBody"></div>`}`;
   $("#sProb").onchange = e => { P.probable = e.target.checked; renderSob(); };
   $("#sPoss").onchange = e => { P.possible = e.target.checked; renderSob(); };
@@ -619,7 +618,7 @@ async function renderSob() {
 }
 /* stacked bars by year; cfg: {labels, series:[{name,color,values}], totalLabels} ; click a year */
 function stackedYears(cfg) {
-  const n = cfg.labels.length, W = 760, H = 380, ml = 54, mr = 12, mt = 26, mb = 46, pw = W - ml - mr, ph = H - mt - mb;
+  const n = cfg.labels.length, W = cfg.W || 760, H = cfg.H || 380, ml = 54, mr = 12, mt = 26, mb = 46, pw = W - ml - mr, ph = H - mt - mb;
   const tot = cfg.labels.map((_, i) => cfg.series.reduce((a, s) => a + (s.values[i] || 0), 0)), max = Math.max(1, ...tot);
   const step = niceStep(max / 5), top = Math.ceil(max / step) * step, band = pw / n, bw = Math.min(90, band * 0.6), y = v => mt + ph - ph * v / top;
   let g = "";
@@ -640,7 +639,7 @@ function stackedYears(cfg) {
   g += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/>`;
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px">${g}</svg>`;
 }
-const ylab = (y, d) => y === d.fy ? `${y} (${P.probable || P.possible ? "LE" : "Secured"})` : String(y);
+const ylab = (y, d) => y === d.fy ? `${y} (${P.probable || P.possible ? "LE" : "Secured"})` : y === d.next_year ? `${y} (${P.probable || P.possible ? "LE" : "Secured"}, to ${MON[+S.months[S.months.length - 1].slice(5) - 1]})` : String(y);
 function sobCategory(cats, byYear, COL, mode) {
   const d = SB.data, years = d.years, body = $("#sobBody"), fy = d.fy;
   const series = cats.map(c => ({name: c, color: COL[c], values: years.map(y => (byYear[y] || {})[c] || 0)})).filter(s => s.values.some(v => v > 0.5));
@@ -697,9 +696,9 @@ function sobByClient() {
     ${series.map(s => `<tr><td class="id"><i style="display:inline-block;width:9px;height:9px;background:${s.color};margin-right:6px"></i>${esc(s.name)}</td>${s.values.map(v => `<td class="num">${v > 0.5 ? kfmt(v) : "-"}</td>`).join("")}${s.values.map((v, i) => `<td class="num">${v > 0.5 && tot[i] ? (v / tot[i] * 100).toFixed(0) + "%" : "-"}</td>`).join("")}</tr>`).join("")}
     <tr class="tot"><td>Total ($K)</td>${tot.map(v => `<td class="num">${kfmt(v)}</td>`).join("")}${tot.map(() => `<td class="num">100%</td>`).join("")}</tr>
     <tr class="tot"><td>Number of clients</td>${cnt.map(v => `<td class="num">${v}</td>`).join("")}${cnt.map(() => `<td></td>`).join("")}</tr></tbody></table></div>`;
-  body.innerHTML = `<div class="two2"><div class="chartbox"><h3>Professional fees by client ($MM)</h3><div class="legend wrap">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div><div class="note">Click a year for the engagement list. Top 13 clients over all years shown; the rest are grouped as Other clients.</div>
-      ${stackedYears({labels: years.map(y => ylab(y, d)), keys: years, series})}</div>
-    <div class="chartbox"><h3>Client contribution by year</h3>${mix}</div></div><div id="sobDetail"></div>`;
+  body.innerHTML = `<div class="chartbox"><h3>Professional fees by client ($MM)</h3><div class="legend wrap">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div><div class="note">Click a year for the engagement list. Top 13 clients over all years shown; the rest are grouped as Other clients.</div>
+      ${stackedYears({W: 1180, H: 360, labels: years.map(y => ylab(y, d)), keys: years, series})}</div>
+    <div class="chartbox" style="margin-top:12px"><h3>Client contribution by year</h3>${mix}</div><div id="sobDetail"></div>`;
   wireSob(); sobDetail("client");
 }
 function wireSob() {
