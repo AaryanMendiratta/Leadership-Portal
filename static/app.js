@@ -268,6 +268,7 @@ const kfmt = v => { v = Math.round((v || 0) / 1000); return v === 0 ? "-" : (v <
 const mm = v => "$" + ((v || 0) / 1e6).toFixed(2) + "M";
 const mlab = m => MON[+m.slice(5) - 1] + "-" + m.slice(2, 4);
 const isAct = m => !!S.actuals && m <= S.actuals;
+const backendWarn = () => S.hist_months === undefined ? `<div class="warn"><b>Backend not updated.</b> 2025 data, client names and invoice numbers need the new <code>app.py</code>. Copy <code>app.py</code> from the latest zip into the project root (next to the <code>static</code> folder), then git add, commit and push, and wait for Vercel to show Ready.</div>` : "";
 const allMonths = () => [...(S.hist_months || []), ...S.months];
 const allRows = () => [...(S.history || []), ...S.engagements];
 const feeNote = () => P.fees === "total" ? "Total fees = professional fees + T&E / pass-through (actual months: expense invoices; forecast months: remaining T&E + pass-through budget from Forecast Inputs, spread in line with professional fees)" : "Professional fees only (staff time; excludes T&E and pass-through)";
@@ -387,7 +388,7 @@ function renderProj() {
   p.innerHTML = `<div class="bar"><h2>Monthly Projections: Actuals and Forecast</h2><span class="sp"></span><span class="note">Actuals through ${mlab(S.actuals)} come from Invoice Data; later months are forecast. ${feeNote()}.</span></div>
   <div class="ctl">${f.include}${f.fees}${f.range}${f.client}
     <div><b>Overlay</b> <label><input type="checkbox" id="pPlan" ${P.plan ? "checked" : ""} ${canPlan ? "" : "disabled"}> CY${fy} Plan</label><label><input type="checkbox" id="pPy" ${P.py ? "checked" : ""}> CY${fyN - 1} actuals</label></div></div>
-  ${f.chips}<div class="mpgrid">
+  ${backendWarn()}${f.chips}<div class="mpgrid">
     <div class="chartbox"><h3>Monthly invoiced ${P.fees === "total" ? "total fees" : "professional fees"} ($K)</h3>
       <div class="legend"><span><i style="background:${PCOL.actual}"></i>Actuals</span><span><i style="background:${PCOL.secured}"></i>Secured</span>
         ${P.probable ? `<span><i style="background:${PCOL.probable}"></i>Probable</span>` : ""}${P.possible ? `<span><i style="background:${PCOL.possible}"></i>Possible</span>` : ""}
@@ -559,7 +560,7 @@ function renderReview() {
     ${f.fees}${f.range}${f.client}
     <div><input id="rQ" placeholder="Search client, project, PO..." value="${esc(RV.q)}" style="padding:4px 6px;border:1px solid var(--line);width:190px">
       <label><input type="checkbox" id="rOnly" ${RV.onlyRange ? "checked" : ""}> Only projects with amounts in the range</label><button class="btn sm" id="rCsv">Download CSV</button></div></div>
-  ${f.chips}<div class="note" style="margin-bottom:8px">${counts.join(" &nbsp;|&nbsp; ")} &nbsp;|&nbsp; <b>Active</b> = has an expected invoice in ${nextM ? mlab(nextM) : "a later month"} or later. <b>Inactive</b> = nothing expected after ${mlab(S.actuals)}.
+  ${backendWarn()}${f.chips}<div class="note" style="margin-bottom:8px">${counts.join(" &nbsp;|&nbsp; ")} &nbsp;|&nbsp; <b>Active</b> = has an expected invoice in ${nextM ? mlab(nextM) : "a later month"} or later. <b>Inactive</b> = nothing expected after ${mlab(S.actuals)}.
     &nbsp;|&nbsp; <b>Total Invoiced</b> = all invoices on the PO to date (PF + T&E). <b>PF Invoiced</b> = professional fees invoiced to date.</div>
   <div class="scroll"><table class="xl review"><thead><tr><th class="s1" style="min-width:46px">CY</th><th class="s2" style="min-width:150px">Client</th><th style="min-width:260px">Project</th><th style="min-width:110px">PO #</th><th style="min-width:64px">Active / Inactive</th><th>SOW ($)</th><th>PF ($)</th><th>Total Invoiced ($)</th><th>PF Invoiced ($)</th>
    ${months.map(m => `<th class="${m.startsWith(fy) || m < S.months[0] ? "" : "m27"}" style="min-width:70px">${mlab(m)}<br><span style="font-weight:400;font-size:9px">${isAct(m) ? "Actual" : "Forecast"}</span></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
@@ -584,6 +585,7 @@ async function renderSob() {
   const p = $("#tab-sob"), fy = fyOf();
   SB.data = await api(`/api/sob?probable=${P.probable ? 1 : 0}&possible=${P.possible ? 1 : 0}`);
   const d = SB.data;
+  d.years = d.years.filter(y => y >= 2025); d.cy_years = d.cy_years.filter(y => y >= 2025);   // Source of Business starts from 2025, like the date range
   if (!SB.year || !d.cy_years.includes(+SB.year)) SB.year = d.fy;
   const inc = ["Secured", P.probable && "Probable", P.possible && "Possible"].filter(Boolean).join(" + ");
   const noData = !d.years.length;

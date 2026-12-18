@@ -115,3 +115,4 @@ ul.call{margin:6px 0 0;padding-left:18px;line-height:1.55}
 .chl{font-weight:700;color:var(--hdr2);font-size:11.5px;min-width:52px}
 .chip{border:1px solid #BFBFBF;background:#fff;color:#404040;padding:3px 9px;font-size:11.5px;cursor:pointer;border-radius:11px;font-family:inherit}
 .chip:hover{border-color:var(--title)}.chip.on{background:var(--title);color:#fff;border-color:var(--title)}
+.warn{border:1px solid #C00000;background:#FDECEC;color:#7A0000;padding:8px 12px;margin:0 0 10px;font-size:12px}.warn code{background:#fff;padding:0 3px}
