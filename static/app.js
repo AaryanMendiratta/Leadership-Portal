@@ -405,29 +405,44 @@ function renderProj() {
   $("#pPlan").onchange = e => { P.plan = e.target.checked; renderProj(); };
   $("#pPy").onchange = e => { P.py = e.target.checked; renderProj(); };
   wireYearBtns(p, renderProj);
-  p.querySelectorAll(".hit").forEach(r => r.onclick = () => { P.sel = r.dataset.m; renderProj(); });
+  runFit();
   drawDetail(rows); drawOutlook(rows, canPlan);
 }
-function projChart(ser, canPlan) {
-  const fy = fyOf(), n = ser.length, W = Math.min(1300, Math.max(760, n * 40 + 70)), H = 230, ml = 50, mr = 10, mt = 20, mb = 38, pw = W - ml - mr, ph = H - mt - mb;
+/* charts are drawn at the real pixel width of their card (no scrolling, no tiny text) and redrawn on resize */
+const FITS = {}; let FID = 0;
+function fitDiv(fn) { const id = "f" + (++FID); FITS[id] = fn; return `<div class="fit" data-fid="${id}"></div>`; }
+function runFit() {
+  document.querySelectorAll(".fit").forEach(el => { const fn = FITS[el.dataset.fid]; if (!fn || !el.offsetParent) return; const w = Math.floor(el.clientWidth); if (w > 100) el.innerHTML = fn(w); });
+  Object.keys(FITS).forEach(k => { if (!document.querySelector(`.fit[data-fid="${k}"]`)) delete FITS[k]; });
+}
+let _rt; window.addEventListener("resize", () => { clearTimeout(_rt); _rt = setTimeout(runFit, 120); });
+document.addEventListener("click", e => {
+  const h = e.target.closest && e.target.closest(".hit"); if (h && h.dataset.m) { P.sel = h.dataset.m; renderProj(); return; }
+  const y = e.target.closest && e.target.closest(".yhit"); if (y) { SB.year = y.dataset.y; SB.client = "__all"; SB.project = "__all"; drawSob(); }
+});
+const axisK = v => v >= 1e6 ? (v / 1e6).toFixed(v % 1e6 ? 1 : 0) + "M" : Math.round(v / 1e3).toLocaleString() + "K";
+function projChart(ser, canPlan) { return fitDiv(w => projSvg(ser, canPlan, w)); }
+function projSvg(ser, canPlan, W) {
+  const fy = fyOf(), n = ser.length, H = Math.round(Math.min(480, Math.max(360, W * 0.36))), ml = 62, mr = 16, mt = 28, mb = n > 18 ? 52 : 40, pw = W - ml - mr, ph = H - mt - mb;
   const planV = m => canPlan && P.plan ? (S.plan[m] || null) : null, pyV = m => P.py ? (S.prior_year[(fy - 1) + m.slice(4)] || null) : null;
   const max = Math.max(1, ...ser.map(x => x.total), ...ser.map(x => planV(x.m) || 0), ...ser.map(x => pyV(x.m) || 0));
-  const step = niceStep(max / 4), top = Math.ceil(max / step) * step, band = pw / n, bw = Math.min(40, band * 0.66), y = v => mt + ph - ph * v / top;
+  const step = niceStep(max / 4), top = Math.ceil(max / step) * step, band = pw / n, bw = Math.min(84, band * 0.7), y = v => mt + ph - ph * v / top;
   let g = "";
-  for (let t = 0; t <= top + 1e-6; t += step) void 0;
+  for (let t = 0; t <= top + 1e-6; t += step) g += `<line x1="${ml}" x2="${ml + pw}" y1="${y(t)}" y2="${y(t)}" stroke="#E6E6E6"/><text x="${ml - 8}" y="${y(t) + 4}" font-size="11.5" fill="#595959" text-anchor="end">${axisK(t)}</text>`;
+  g += `<text transform="translate(14 ${mt + ph / 2}) rotate(-90)" font-size="11.5" fill="#595959" text-anchor="middle">Invoiced ($)</text>`;
   ser.forEach((x, i) => { if (x.m === P.sel) g += `<rect x="${ml + band * i + 2}" y="${mt - 8}" width="${band - 4}" height="${ph + 8}" fill="#F2F2F2"/>`; });
-  const rot = band < 44;
+  const rot = band < 50;
   ser.forEach((x, i) => {
     const cx = ml + band * i + band / 2; let acc = 0;
     ["actual", "secured", "probable", "possible"].forEach(k => { const v = x[k]; if (!v) return; g += `<rect x="${cx - bw / 2}" y="${y(acc + v)}" width="${bw}" height="${ph * v / top}" fill="${PCOL[k]}"><title>${mlab(x.m)} ${k}: ${usd(v)}</title></rect>`; acc += v; });
-    if (x.total) g += `<text x="${cx}" y="${y(x.total) - 4}" font-size="10" font-weight="700" fill="#333" text-anchor="middle">${Math.round(x.total / 1000).toLocaleString()}</text>`;
-    g += `<text x="${cx}" y="${mt + ph + 14}" font-size="10" text-anchor="${rot ? "end" : "middle"}" ${rot ? `transform="rotate(-40 ${cx} ${mt + ph + 14})"` : ""} fill="${x.m === P.sel ? C.red : "#595959"}" font-weight="${x.m === P.sel ? 700 : 400}">${mlab(x.m)}</text>`;
+    if (x.total) g += `<text x="${cx}" y="${y(x.total) - 6}" font-size="12" font-weight="700" fill="#333" text-anchor="middle">${Math.round(x.total / 1000).toLocaleString()}</text>`;
+    g += `<text x="${cx}" y="${mt + ph + 18}" font-size="11.5" text-anchor="${rot ? "end" : "middle"}" ${rot ? `transform="rotate(-40 ${cx} ${mt + ph + 18})"` : ""} fill="${x.m === P.sel ? C.red : "#595959"}" font-weight="${x.m === P.sel ? 700 : 400}">${mlab(x.m)}</text>`;
     g += `<rect class="hit" data-m="${x.m}" x="${cx - band / 2}" y="${mt - 8}" width="${band}" height="${ph + 40}" fill="transparent" style="cursor:pointer"><title>${mlab(x.m)} total: ${usd(x.total)}</title></rect>`;
   });
-  const line = (f, col, dash) => { const pts = ser.map((x, i) => [ml + band * i + band / 2, f(x.m)]).filter(q => q[1] != null); if (pts.length) g += `<polyline fill="none" stroke="${col}" stroke-width="1.8" ${dash ? 'stroke-dasharray="5 3"' : ""} points="${pts.map(q => q[0] + "," + y(q[1])).join(" ")}"/>` + pts.map(q => `<circle cx="${q[0]}" cy="${y(q[1])}" r="2.2" fill="${col}"/>`).join(""); };
+  const line = (f, col, dash) => { const pts = ser.map((x, i) => [ml + band * i + band / 2, f(x.m)]).filter(q => q[1] != null); if (pts.length) g += `<polyline fill="none" stroke="${col}" stroke-width="2.2" ${dash ? 'stroke-dasharray="5 3"' : ""} points="${pts.map(q => q[0] + "," + y(q[1])).join(" ")}"/>` + pts.map(q => `<circle cx="${q[0]}" cy="${y(q[1])}" r="3" fill="${col}"/>`).join(""); };
   line(planV, "#000", true); line(pyV, C.light, false);
-  g += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/>`;
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block;margin:0 auto" role="img" aria-label="Monthly projections">${g}</svg>`;
+  g += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#7F7F7F"/><line x1="${ml}" x2="${ml}" y1="${mt}" y2="${mt + ph}" stroke="#7F7F7F"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="display:block" role="img" aria-label="Monthly projections">${g}</svg>`;
 }
 /* breakup of the selected month: by client / project / invoice / status */
 const BY = {client: "Client", project: "Project", invoice: "Invoice", status: "Status"};
@@ -487,10 +502,12 @@ function drawOutlook(rows, canPlan) {
   const inkOn = c => c === "probable" || c === "possible" ? "#1a1a1a" : "#fff";
   const box = (x, y, t, anchor) => `<rect x="${anchor === "end" ? x - 6 - t.length * 5.6 : x - 2}" y="${y - 10}" width="${t.length * 5.6 + 8}" height="14" fill="#fff" stroke="#1a1a1a" stroke-width=".8"/><text x="${anchor === "end" ? x - 2 : x + 2}" y="${y + 1}" font-size="9.5" font-weight="700" text-anchor="${anchor}" fill="#1a1a1a">${t}</text>`;
   /* left: quarters ($K) */
-  const W1 = 780, H1 = 320, mt = 30, mb = 48, ph = H1 - mt - mb, x0 = 30, lw = W1 - 60, qb = lw / 4;
+  const H1 = 400, mt = 30, mb = 52, ph = H1 - mt - mb, yAx = (top, fx, x1, x2, fmt) => { let o = ""; const st = niceStep(top / 5); for (let t = 0; t <= top + 1e-6; t += st) { const yy = mt + ph - ph * t / top; o += `<line x1="${x1}" x2="${x2}" y1="${yy}" y2="${yy}" stroke="#E6E6E6"/><text x="${x1 - 8}" y="${yy + 4}" font-size="11" fill="#595959" text-anchor="end">${fmt(t)}</text>`; } return o + `<line x1="${x1}" x2="${x1}" y1="${mt}" y2="${mt + ph}" stroke="#7F7F7F"/>`; };
+  const qSvg = W1 => { const x0 = 62, lw = W1 - 62 - 12, qb = lw / 4;
   const qmax = Math.max(1, ...Q.map(o => Math.max(o.total, o.plan || 0, o.py || 0))), qt = qmax * 1.12, qy = v => mt + ph - ph * v / qt;
-  let a = "";
-  const bw = 44, gap = 8, lab = (cx, y, t, w) => `<text x="${cx}" y="${y}" font-size="${w ? 11.5 : 10.5}" font-weight="700" text-anchor="middle" fill="#333">${t}</text>`;
+  let a = yAx(qt, 0, x0, x0 + lw, v => Math.round(v / 1e3).toLocaleString());
+  a += `<text transform="translate(14 ${mt + ph / 2}) rotate(-90)" font-size="11" fill="#595959" text-anchor="middle">Invoiced ($K)</text>`;
+  const gap = 8, bw = Math.max(18, Math.min(60, (qb * 0.9 - 2 * gap) / (1 + (hasPY ? 1 : 0) + (canPlan ? 1 : 0)))), lab = (cx, y, t, w) => `<text x="${cx}" y="${y}" font-size="${w ? 11.5 : 10.5}" font-weight="700" text-anchor="middle" fill="#333">${t}</text>`;
   Q.forEach((o, i) => {
     const gx = x0 + qb * i + qb / 2, cols = [];
     if (o.py != null) cols.push("py"); if (o.plan != null) cols.push("plan"); cols.push("le");
@@ -508,32 +525,38 @@ function drawOutlook(rows, canPlan) {
     a += `<text x="${gx}" y="${mt + ph + 32}" font-size="12" font-weight="700" text-anchor="middle" fill="#404040">${o.q} ${fy}</text>`;
     if (i) a += `<line x1="${gx - qb / 2}" x2="${gx - qb / 2}" y1="${mt}" y2="${mt + ph + 36}" stroke="#E5E5E5"/>`;
   });
-  a += `<line x1="${x0}" x2="${x0 + lw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/>`;
+  a += `<line x1="${x0}" x2="${x0 + lw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#7F7F7F"/>`;
+  return `<svg viewBox="0 0 ${W1} ${H1}" width="${W1}" height="${H1}" style="display:block" role="img" aria-label="Quarterly invoicing">${a}</svg>`; };
   /* right: full year ($MM) */
-  const W2 = 440, fmax = Math.max(1, fyTot, planFy || 0, pyFy || 0), ft = fmax * 1.12, fyY = v => mt + ph - ph * v / ft, fx0 = 10, fw = 300;
+  const fmax = Math.max(1, fyTot, planFy || 0, pyFy || 0), ft = fmax * 1.12, fyY = v => mt + ph - ph * v / ft;
+  const fSvg = W2 => { const fx0 = 58, fw = Math.max(150, W2 - 58 - 96); 
+  let b = yAx(ft, 0, fx0, fx0 + fw, v => (v / 1e6).toFixed(1));
+  b += `<text transform="translate(14 ${mt + ph / 2}) rotate(-90)" font-size="11" fill="#595959" text-anchor="middle">Invoiced ($MM)</text>`;
   const bars = [];
   if (hasPY) bars.push({lab: `CY${fyN - 1} Actuals`, parts: [[pyFy, "#A6A6A6", "#1a1a1a", "Actuals"]]});
   if (canPlan) bars.push({lab: `CY${fy} Plan`, parts: [[planFy, "#FBE9E9", "#C00000", "Plan"]], plan: true});
   bars.push({lab: `CY${fy} Pipeline`, parts: k.filter(c => show[c]).map(c => [FY[c], PCOL[c], inkOn(c), c])});
-  const fb = fw / bars.length; let b = "";
-  bars.forEach((r, i) => { const cx = fx0 + fb * i + fb / 2, w = 64; let acc = 0;
+  const fb = fw / bars.length;
+  bars.forEach((r, i) => { const cx = fx0 + fb * i + fb / 2, w = Math.min(90, fb * 0.6); let acc = 0;
     r.parts.forEach(([v, col, ink, ttl]) => { if (!v) return; const h = ph * v / ft;
       b += `<rect x="${cx - w / 2}" y="${fyY(acc + v)}" width="${w}" height="${h}" fill="${col}" ${r.plan ? 'stroke="#C00000" stroke-width="1.6" stroke-dasharray="5 3"' : ""}><title>${r.lab} ${ttl}: ${usd(v)}</title></rect>`;
       if (h > 16) b += `<text x="${cx}" y="${fyY(acc + v) + h / 2 + 4}" font-size="10" font-weight="700" text-anchor="middle" fill="${ink}">$${(v / 1e6).toFixed(2)}</text>`; acc += v; });
     b += `<text x="${cx}" y="${fyY(acc) - 7}" font-size="11.5" font-weight="700" text-anchor="middle" fill="#333">$${(acc / 1e6).toFixed(2)}M</text><line x1="${cx - fb / 2}" x2="${cx - fb / 2}" y1="${mt + ph}" y2="${mt + ph + 5}" stroke="#A6A6A6"/><text x="${cx}" y="${mt + ph + 19}" font-size="10.5" text-anchor="middle" fill="#404040">${r.lab}</text>`; });
-  b += `<line x1="${fx0}" x2="${fx0 + fw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/><line x1="${fx0 + fw}" x2="${fx0 + fw}" y1="${mt + ph}" y2="${mt + ph + 5}" stroke="#A6A6A6"/>`;
+  b += `<line x1="${fx0}" x2="${fx0 + fw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#7F7F7F"/>`;
   const lg = [["possible", "Possible"], ["probable", "Probable"], ["secured", "Secured"], ["actual", "Actuals"]].filter(([c]) => show[c]);
   lg.forEach(([c, t], i) => { b += `<rect x="${fx0 + fw + 16}" y="${mt + 40 + i * 20}" width="10" height="10" fill="${PCOL[c]}"/><text x="${fx0 + fw + 32}" y="${mt + 49 + i * 20}" font-size="10.5" fill="#404040">${t}</text>`; });
+  return `<svg viewBox="0 0 ${W2} ${H1}" width="${W2}" height="${H1}" style="display:block" role="img" aria-label="Full year">${b}</svg>`; };
   const inc = ["Secured", P.probable && "Probable", P.possible && "Possible"].filter(Boolean).join(" + ");
   const pct = canPlan && planFy ? Math.round(fyTot / planFy * 100) + "% of plan" : "";
   $("#pOutlook").innerHTML = `<div class="two3" style="margin-top:14px">
     <div class="chartbox slcard"><h3>Quarterly Professional Fees: CY${fyN - 1} Actuals, CY${fy} Plan and CY${fy} LE ($K)</h3>
       <div class="legend"><span><i style="background:${PCOL.actual}"></i>Actuals</span><span><i style="background:${PCOL.secured}"></i>Secured</span>${P.probable ? `<span><i style="background:${PCOL.probable}"></i>Probable</span>` : ""}${P.possible ? `<span><i style="background:${PCOL.possible}"></i>Possible</span>` : ""}
         ${canPlan ? `<span><i style="background:#FBE9E9;border:1.5px dashed #C00000;width:9px;height:9px"></i>CY${fy} Plan</span>` : ""}${hasPY ? `<span><i style="background:#D0D0D0"></i>CY${fyN - 1} actuals</span>` : ""}</div>
-      <svg viewBox="0 0 ${W1} ${H1}" width="100%" role="img" aria-label="Quarterly invoicing">${a}</svg></div>
+      ${fitDiv(qSvg)}</div>
     <div class="chartbox slcard"><h3>Full Year ${fy} ($MM)</h3>
-      <svg viewBox="0 0 ${W2} ${H1}" width="100%" role="img" aria-label="Full year">${b}</svg>
+      ${fitDiv(fSvg)}
       <ul class="sl-b"><li>LE (${inc}): <b>$${(fyTot / 1e6).toFixed(2)}M</b>${pct ? " &ndash; " + pct : ""}</li>${hasPY && pyFy ? `<li>vs CY${fyN - 1} actuals ($${(pyFy / 1e6).toFixed(2)}M): <b>${(fyTot / pyFy - 1 >= 0 ? "+" : "") + ((fyTot / pyFy - 1) * 100).toFixed(1)}%</b></li>` : ""}</ul></div></div>`;
+  runFit();
 }
 
 // ---------------------------------------------------------------- Tab: Project Review (table, project level)
@@ -621,12 +644,14 @@ function drawSob() {
   ({bucket: () => sobCategory(d.buckets, d.by_bucket, BCOL, "bucket"), ctype: () => sobCategory(d.types, d.by_type, TCOL, "ctype"), newcont: sobNewCont, client: sobByClient})[SB.view]();
 }
 /* stacked bars by year; cfg: {labels, series:[{name,color,values}], totalLabels} ; click a year */
-function stackedYears(cfg) {
-  const n = cfg.labels.length, W = cfg.W || 760, H = cfg.H || 380, ml = 54, mr = 12, mt = 26, mb = 46, pw = W - ml - mr, ph = H - mt - mb;
+function stackedYears(cfg) { return fitDiv(w => stackedSvg(cfg, w)); }
+function stackedSvg(cfg, W) {
+  const n = cfg.labels.length, H = Math.round(Math.min(500, Math.max(380, W * 0.5))), ml = 62, mr = 14, mt = 30, mb = 50, pw = W - ml - mr, ph = H - mt - mb;
   const tot = cfg.labels.map((_, i) => cfg.series.reduce((a, s) => a + (s.values[i] || 0), 0)), max = Math.max(1, ...tot);
-  const step = niceStep(max / 5), top = Math.ceil(max / step) * step, band = pw / n, bw = Math.min(90, band * 0.6), y = v => mt + ph - ph * v / top;
+  const step = niceStep(max / 5), top = Math.ceil(max / step) * step, band = pw / n, bw = Math.min(110, band * 0.6), y = v => mt + ph - ph * v / top;
   let g = "";
-  for (let t = 0; t <= top + 1e-6; t += step) g += `<line x1="${ml}" x2="${ml + pw}" y1="${y(t)}" y2="${y(t)}" stroke="#D9D9D9"/><text x="${ml - 8}" y="${y(t) + 4}" font-size="11" fill="#595959" text-anchor="end">${(t / 1e6).toFixed(1)}</text>`;
+  for (let t = 0; t <= top + 1e-6; t += step) g += `<line x1="${ml}" x2="${ml + pw}" y1="${y(t)}" y2="${y(t)}" stroke="#D9D9D9"/><text x="${ml - 8}" y="${y(t) + 4}" font-size="11.5" fill="#595959" text-anchor="end">${(t / 1e6).toFixed(1)}</text>`;
+  g += `<text transform="translate(14 ${mt + ph / 2}) rotate(-90)" font-size="11.5" fill="#595959" text-anchor="middle">Professional fees ($MM)</text>`;
   cfg.labels.forEach((lab, i) => {
     const cx = ml + band * i + band / 2, sel = String(cfg.keys[i]) === String(SB.year); let acc = 0;
     if (sel) g += `<rect x="${cx - band / 2 + 3}" y="${mt - 10}" width="${band - 6}" height="${ph + 10}" fill="#F2F2F2"/>`;
@@ -636,12 +661,12 @@ function stackedYears(cfg) {
       if (h > 17) g += `<text x="${cx}" y="${y(acc + v) + h / 2 + 4}" font-size="10.5" text-anchor="middle" fill="${s.color === "#D9D9D9" || s.color === C.gold ? "#000" : "#fff"}">${(v / 1e6).toFixed(2)}</text>`;
       acc += v;
     });
-    g += `<text x="${cx}" y="${y(acc) - 6}" font-size="12" font-weight="700" text-anchor="middle">$${(acc / 1e6).toFixed(2)}M</text>`;
+    g += `<text x="${cx}" y="${y(acc) - 6}" font-size="13" font-weight="700" text-anchor="middle">$${(acc / 1e6).toFixed(2)}M</text>`;
     g += `<text x="${cx}" y="${mt + ph + 18}" font-size="11.5" text-anchor="middle" fill="${sel ? C.red : "#595959"}" font-weight="${sel ? 700 : 400}">${esc(lab)}</text>`;
     g += `<rect class="yhit" data-y="${cfg.keys[i]}" x="${cx - band / 2}" y="${mt - 10}" width="${band}" height="${ph + 50}" fill="transparent" style="cursor:pointer"/>`;
   });
-  g += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/>`;
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px">${g}</svg>`;
+  g += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#7F7F7F"/><line x1="${ml}" x2="${ml}" y1="${mt}" y2="${mt + ph}" stroke="#7F7F7F"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="display:block">${g}</svg>`;
 }
 const ylab = (y, d) => y === d.fy ? `${y} (${P.probable || P.possible ? "LE" : "Secured"})` : y === d.next_year ? `${y} (${P.probable || P.possible ? "LE" : "Secured"}, to ${MON[+S.months[S.months.length - 1].slice(5) - 1]})` : String(y);
 const dK = v => Math.abs(v) < 500 ? "-" : (v > 0 ? "+" : "") + kfmt(v);
@@ -718,7 +743,7 @@ function sobByClient() {
 }
 function wireSob() {
   const p = $("#tab-sob");
-  p.querySelectorAll(".yhit").forEach(r => r.onclick = () => { SB.year = r.dataset.y; SB.client = "__all"; SB.project = "__all"; drawSob(); });
+  runFit();
   p.querySelectorAll(".mapbtn").forEach(b => b.onclick = async () => {
     const sel = b.parentElement.querySelector("select").value; if (!sel) return toast("Choose a value first", true);
     try {

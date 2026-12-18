@@ -128,3 +128,5 @@ ul.call{margin:6px 0 0;padding-left:18px;line-height:1.55}
 .sob2b{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:14px;align-items:start}
 @media(max-width:1150px){.sob2,.sob2b{grid-template-columns:1fr}}
 .sob2 ul.call,.sob2b ul.call{margin-bottom:10px}.sob2b{grid-template-columns:minmax(0,4fr) minmax(0,8fr)}
+
+.fit{width:100%;min-height:200px}.fit svg{display:block}
