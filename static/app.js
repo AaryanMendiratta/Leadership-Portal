@@ -651,9 +651,9 @@ function sobChart(cfg, W, H) {
   return `<div class="cl"><div class="cl-c">${stackedYears({...cfg, W, H})}</div><ul class="cl-l">${leg}</ul></div>`;
 }
 /* table for the selected year only: value, share, previous year, change */
-function yearTable(head, rowsIn, d, years) {
+function yearTable(head, rowsIn, d, years, keepAll) {
   const yi = years.indexOf(+SB.year), py = yi > 0 ? years[yi - 1] : null;
-  const rows = rowsIn.filter(r => r.v > 0.5 || r.p > 0.5).sort((a, b) => b.v - a.v);
+  const rows = rowsIn.filter(r => keepAll || r.v > 0.5 || r.p > 0.5).sort((a, b) => (r2 => r2)(b.v - a.v) || (a.other ? 1 : 0) - (b.other ? 1 : 0));
   const tv = rows.reduce((a, r) => a + r.v, 0), tp = rows.reduce((a, r) => a + r.p, 0);
   return `<div class="scroll" style="max-height:560px"><table class="xl"><thead><tr><th style="text-align:left;min-width:150px">${head}</th><th>${esc(ylab(+SB.year, d))}</th><th>% share</th>${py ? `<th>${py}</th><th>Change</th>` : ""}</tr></thead><tbody>
     ${rows.map(r => `<tr><td class="id">${r.color ? `<i style="display:inline-block;width:9px;height:9px;background:${r.color};margin-right:6px"></i>` : ""}${esc(r.name)}</td><td class="num">${r.v > 0.5 ? kfmt(r.v) : "-"}</td><td class="num">${r.v > 0.5 && tv ? (r.v / tv * 100).toFixed(0) + "%" : "-"}</td>${py ? `<td class="num">${r.p > 0.5 ? kfmt(r.p) : "-"}</td><td class="num">${dK(r.v - r.p)}</td>` : ""}</tr>`).join("")}
@@ -703,16 +703,17 @@ function sobByClient() {
   const d = SB.data, years = d.years, body = $("#sobBody"), yi = years.indexOf(+SB.year);
   const tots = {}; years.forEach(y => Object.entries(d.by_client[y] || {}).forEach(([c, v]) => tots[c] = (tots[c] || 0) + v));
   const ranked = Object.keys(tots).sort((a, b) => tots[b] - tots[a]), top = ranked.slice(0, 13), rest = ranked.slice(13);
-  const col = {}; top.forEach((c, i) => col[c] = CPAL[i]);
   const series = top.map((c, i) => ({name: c, color: CPAL[i], values: years.map(y => (d.by_client[y] || {})[c] || 0)}));
   if (rest.length) series.push({name: "Other clients", color: "#D9D9D9", values: years.map(y => rest.reduce((a, c) => a + ((d.by_client[y] || {})[c] || 0), 0))});
-  const cur = d.by_client[+SB.year] || {}, prv = yi > 0 ? (d.by_client[years[yi - 1]] || {}) : {};
-  const names = [...new Set([...Object.keys(cur), ...Object.keys(prv)])];
-  const tbl = yearTable("Client", names.map(c => ({name: c, color: col[c] || "#D9D9D9", v: cur[c] || 0, p: prv[c] || 0})), d, years);
+  const prevI = yi > 0 ? yi - 1 : null;
+  const rows = series.map(s => ({name: s.name, color: s.color, other: s.name === "Other clients", v: s.values[yi], p: prevI != null ? s.values[prevI] : 0}));
+  const tbl = yearTable("Client", rows, d, years, true);
+  const cur = d.by_client[+SB.year] || {}, prv = prevI != null ? (d.by_client[years[prevI]] || {}) : {};
   const n = Object.values(cur).filter(v => v > 0.5).length, np = Object.values(prv).filter(v => v > 0.5).length;
-  body.innerHTML = `<div class="chartbox"><h3>Professional fees by client ($MM)</h3><div class="note">Click a year to see its client contribution and engagement list below. Top 13 clients over all years are shown; the rest are grouped as Other clients.</div>
-      ${sobChart({labels: years.map(y => ylab(y, d)), keys: years, series}, 1250, 300)}</div>
-    <div class="sob2b" style="margin-top:12px"><div class="chartbox"><h3>Client contribution: ${esc(ylab(+SB.year, d))}</h3><div class="note">${n} clients${yi > 0 ? ` (${np} in ${years[yi - 1]})` : ""}. Colours match the chart; clients outside the top 13 show grey.</div>${tbl}</div><div id="sobDetail"></div></div>`;
+  body.innerHTML = `<div class="sob2"><div class="chartbox"><h3>Professional fees by client ($MM)</h3><div class="note">Click a year to see its numbers on the right and its engagement list below.</div>
+      ${stackedYears({W: 720, H: 340, labels: years.map(y => ylab(y, d)), keys: years, series})}</div>
+    <div class="chartbox"><h3>Client contribution: ${esc(ylab(+SB.year, d))}</h3><div class="note">${n} clients${prevI != null ? ` (${np} in ${years[prevI]})` : ""}. Colours = chart legend; smaller clients are grouped as Other.</div><div style="height:6px"></div>${tbl}</div></div>
+    <div id="sobDetail"></div>`;
   wireSob(); sobDetail("client");
 }
 function wireSob() {
