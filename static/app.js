@@ -33,7 +33,7 @@ function setActualsSelect() {
 function render() {
   setActualsSelect();
   if (!S.engagements.length && !S.invoice_counts.npf) { showEmpty(); return; }
-  ({inputs: renderInputs, invoices: renderInvoices, proj: renderProj, sob: renderSob})[tab]();
+  ({inputs: renderInputs, invoices: renderInvoices, proj: renderProj, review: renderReview, sob: renderSob})[tab]();
 }
 function showEmpty() {
   const p = $("#tab-" + tab);
@@ -414,7 +414,93 @@ function drawProjTable(ser, canPlan) {
   <tr class="tot"><td>Total</td><td class="num">${usd(T("actual"))}</td><td class="num">${usd(T("secured"))}</td><td class="num">${P.probable ? usd(T("probable")) : "n/i"}</td><td class="num">${P.possible ? usd(T("possible")) : "n/i"}</td><td class="num">${usd(T("total"))}</td><td></td><td class="num">${canPlan ? usd(ser.reduce((a, x) => a + (S.plan[x.m] || 0), 0)) : "-"}</td></tr></tbody></table></div></div>`;
 }
 
-// ---------------------------------------------------------------- Tab 4: Source of Business
+// ---------------------------------------------------------------- Tab 4: Project Review (table, project level)
+const RV = {onlyRange: true, q: ""};
+const RV_STAT = [["Secured", true], ["Probable", "probable"], ["Possible", "possible"]];
+function reviewMonthsInit() {
+  const fy = fyOf();
+  if (!P.from || !S.months.includes(P.from)) { P.from = S.months[0]; P.to = S.months.filter(m => m.startsWith(fy)).pop(); P.sel = null; }
+}
+/* active = the project still has an expected (forecast) invoice after the actuals month; inactive = nothing expected */
+function isActiveProject(e) { return S.months.some(m => !isAct(m) && (e.months[m] || 0) > 0.5); }
+function reviewData(months) {
+  const q = RV.q.trim().toLowerCase(), groups = [];
+  RV_STAT.forEach(([st, flag]) => {
+    if (flag !== true && !P[flag]) return;
+    let rows = S.engagements.filter(e => e.status === st && (P.owner === "__all" || e.owner === P.owner));
+    if (q) rows = rows.filter(e => (e.client + " " + e.engagement + " " + e.po).toLowerCase().includes(q));
+    rows = rows.filter(e => {
+      const any = S.months.some(m => (e.months[m] || 0) > 0.5);
+      if (!any) return false;
+      return RV.onlyRange ? months.some(m => Math.abs(e.months[m] || 0) > 0.5) : true;
+    });
+    const sortf = (a, b) => (a.client || "").localeCompare(b.client || "") || (a.engagement || "").localeCompare(b.engagement || "");
+    groups.push({st, active: rows.filter(isActiveProject).sort(sortf), inactive: rows.filter(e => !isActiveProject(e)).sort(sortf)});
+  });
+  return groups;
+}
+function renderReview() {
+  reviewMonthsInit();
+  const p = $("#tab-review"), fy = fyOf(), months = rangeMonths(), groups = reviewData(months);
+  const opts = sel => S.months.map(m => `<option value="${m}" ${m === sel ? "selected" : ""}>${mlab(m)}</option>`).join("");
+  const nextM = S.months.find(m => !isAct(m));
+  const sums = rows => {
+    const o = {sow: 0, pf: 0, act_total: 0, act_pf: 0, m: {}}; months.forEach(m => o.m[m] = 0);
+    rows.forEach(e => { o.sow += e.sow || 0; o.pf += e.pf || 0; o.act_total += e.act_total || 0; o.act_pf += e.act_pf || 0; months.forEach(m => o.m[m] += e.months[m] || 0); });
+    return o;
+  };
+  const NC = 8 + months.length;
+  const num = v => `<td class="num">${usd(v)}</td>`;
+  const sumRow = (label, rows, cls) => { const s = sums(rows); return `<tr class="${cls}"><td class="s1 sub-bg"></td><td class="s2 sub-bg" colspan="1">${label}</td><td></td><td></td>${num(s.sow)}${num(s.pf)}${num(s.act_total)}${num(s.act_pf)}${months.map(m => num(s.m[m])).join("")}</tr>`; };
+  const projRow = e => `<tr><td class="id s1">${esc(e.cy)}</td><td class="id s2">${esc(e.client)}</td><td>${esc(e.engagement)}</td><td>${esc(e.po)}</td>${num(e.sow)}${num(e.pf)}${num(e.act_total)}${num(e.act_pf)}${months.map(m => `<td class="num ${isAct(m) ? "" : "fm"}">${usd(e.months[m])}</td>`).join("")}</tr>`;
+  let body = "", all = [];
+  const counts = [];
+  groups.forEach(g => {
+    const rows = [...g.active, ...g.inactive]; all = all.concat(rows);
+    counts.push(`<b>${g.st}</b>: ${g.active.length} active, ${g.inactive.length} inactive`);
+    body += `<tr class="stband st-${g.st}"><td colspan="${NC}"><b>${g.st}</b> &nbsp; ${rows.length} projects</td></tr>`;
+    [["Active", g.active, `expected invoice after ${mlab(S.actuals)}`], ["Inactive", g.inactive, `no invoice expected after ${mlab(S.actuals)}`]].forEach(([lab, list, hint]) => {
+      body += `<tr class="subband"><td colspan="${NC}"><b>${g.st} - ${lab}</b> (${list.length}) <span class="note">${hint}</span></td></tr>`;
+      body += list.map(projRow).join("") || `<tr><td colspan="${NC}" class="note" style="padding:4px 10px">No projects</td></tr>`;
+      if (list.length) body += sumRow(`${lab} total`, list, "sub");
+    });
+    body += sumRow(`${g.st} total`, rows, "tot");
+  });
+  body += sumRow("Grand total", all, "tot");
+  p.innerHTML = `<div class="bar"><h2>Project Review</h2><span class="sp"></span><span class="note">One row per project. Actuals through ${mlab(S.actuals)}; shaded months are forecast. On-Hold, Lost and For 2027 projects are not shown.</span></div>
+  <div class="ctl">
+    <div><b>Include in forecast</b><label><input type="checkbox" checked disabled> Secured</label>
+      <label><input type="checkbox" id="rProb" ${P.probable ? "checked" : ""}> Probable</label><label><input type="checkbox" id="rPoss" ${P.possible ? "checked" : ""}> Possible</label></div>
+    <div><b>Date range</b> <select id="rFrom">${opts(P.from)}</select> to <select id="rTo">${opts(P.to)}</select>
+      <button class="btn sm" id="rFy">CY${fy}</button><button class="btn sm" id="rAll">All months</button></div>
+    <div><b>Stakeholder</b> <select id="rOwn"><option value="__all">All</option>${S.owners.map(o => `<option value="${esc(o)}" ${o === P.owner ? "selected" : ""}>${esc(ownerLabel(o))}</option>`).join("")}</select></div>
+    <div><input id="rQ" placeholder="Search client, project, PO..." value="${esc(RV.q)}" style="padding:4px 6px;border:1px solid var(--line);width:200px">
+      <label><input type="checkbox" id="rOnly" ${RV.onlyRange ? "checked" : ""}> Only projects with amounts in the range</label>
+      <button class="btn sm" id="rCsv">Download CSV</button></div>
+  </div>
+  <div class="note" style="margin-bottom:8px">${counts.join(" &nbsp;|&nbsp; ")} &nbsp;|&nbsp; <b>Active</b> = has an expected invoice in ${nextM ? mlab(nextM) : "a later month"} or later. <b>Inactive</b> = nothing expected after ${mlab(S.actuals)}.</div>
+  <div class="scroll"><table class="xl review"><thead><tr><th class="s1" style="min-width:46px">CY</th><th class="s2" style="min-width:150px">Client</th><th style="min-width:260px">Project</th><th style="min-width:110px">PO #</th><th>SOW ($)</th><th>PF ($)</th><th>Total Actual ($)</th><th>YTD Invoiced PF ($)</th>
+   ${months.map(m => `<th class="${m.startsWith(fy) ? "" : "m27"}" style="min-width:70px">${mlab(m)}<br><span style="font-weight:400;font-size:9px">${isAct(m) ? "Actual" : "Forecast"}</span></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
+  $("#rProb").onchange = e => { P.probable = e.target.checked; renderReview(); };
+  $("#rPoss").onchange = e => { P.possible = e.target.checked; renderReview(); };
+  $("#rFrom").onchange = e => { P.from = e.target.value; renderReview(); };
+  $("#rTo").onchange = e => { P.to = e.target.value; renderReview(); };
+  $("#rFy").onclick = () => { const f = S.months.filter(m => m.startsWith(fy)); P.from = f[0]; P.to = f[f.length - 1]; renderReview(); };
+  $("#rAll").onclick = () => { P.from = S.months[0]; P.to = S.months[S.months.length - 1]; renderReview(); };
+  $("#rOwn").onchange = e => { P.owner = e.target.value; renderReview(); };
+  $("#rOnly").onchange = e => { RV.onlyRange = e.target.checked; renderReview(); };
+  let t; $("#rQ").oninput = e => { clearTimeout(t); t = setTimeout(() => { RV.q = e.target.value; renderReview(); const s = $("#rQ"); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }, 350); };
+  $("#rCsv").onclick = () => {
+    const head = ["Status", "Active / Inactive", "CY", "Client", "Project", "PO #", "SOW", "PF", "Total Actual", "YTD Invoiced PF", ...months.map(mlab)];
+    const lines = [head];
+    groups.forEach(g => [["Active", g.active], ["Inactive", g.inactive]].forEach(([lab, list]) => list.forEach(e =>
+      lines.push([g.st, lab, e.cy, e.client, e.engagement, e.po, Math.round(e.sow || 0), Math.round(e.pf || 0), Math.round(e.act_total || 0), Math.round(e.act_pf || 0), ...months.map(m => Math.round(e.months[m] || 0))]))));
+    const csv = lines.map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], {type: "text/csv"})); a.download = "Project Review.csv"; a.click();
+  };
+}
+
+// ---------------------------------------------------------------- Tab 5: Source of Business
 const SB = {view: "bucket", year: null, data: null};
 const BCOL = {"Cycle Support": C.red, "Models": C.grey, "MR": C.teal, "Platforms": C.gold, "BD&L": C.blue, "Not yet allocated": "#D9D9D9"};
 const TCOL = {"Top 50": C.red, "Spec Pharma": C.grey, "Emerging": C.teal, "Not mapped": "#D9D9D9"};

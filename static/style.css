@@ -93,3 +93,11 @@ table.kpi td{border:1px solid var(--line);padding:6px 12px;width:20%;vertical-al
 @media(max-width:1250px){.two2{grid-template-columns:1fr}}
 .three{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 ul.call{margin:6px 0 0;padding-left:18px;line-height:1.55}
+.review td.s1,.review th.s1{position:sticky;left:0;z-index:2;min-width:46px;max-width:46px}
+.review td.s2,.review th.s2{position:sticky;left:46px;z-index:2}
+.review thead th.s1,.review thead th.s2{z-index:4}
+.review tr.stband td{background:var(--hdr2);color:#fff;font-size:12px;padding:3px 8px;position:static}
+.review tr.stband.st-Secured td{background:var(--red)}.review tr.stband.st-Probable td{background:var(--teal)}.review tr.stband.st-Possible td{background:var(--gold);color:#000}
+.review tr.subband td{background:var(--grey);padding:2px 8px;position:static}
+.review td.sub-bg{background:var(--mid)}
+.review tr.sub td{background:var(--mid)}
