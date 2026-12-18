@@ -277,8 +277,63 @@ def state():
             select(invoices.c.month_no, func.sum(invoices.c.amount)).where((invoices.c.kind == "npf") & (invoices.c.allocation == fy - 1))
             .group_by(invoices.c.month_no)) if r[0]}
         plan = _get_setting(conn, "plan", {})
+        hist = _history(conn, rows, months, fy)
     return jsonify({"months": months, "actuals": actuals, "engagements": rows, "owner_names": names,
-                    "owners": owners, "invoice_counts": counts, "plan": plan, "prior_year": py})
+                    "owners": owners, "invoice_counts": counts, "plan": plan, "prior_year": py,
+                    "history": hist["rows"], "hist_months": hist["months"], "inv_lite": hist["inv"], "exp_lite": hist["exp"]})
+
+
+def _canon_map(conn):
+    m = {}
+    for (c,) in conn.execute(select(client_year.c.client).distinct()):
+        m[_norm(c)] = c
+    return m
+
+
+def _history(conn, rows, months, fy):
+    """Prior-year (e.g. 2025) projects built from the invoices, plus a light invoice list for the drill-downs.
+    Projects are keyed by 'PO # (mapped)' (the PO column is blank on most 2025 invoices)."""
+    hy = fy - 1
+    canon = _canon_map(conn)
+    for e in rows:                                   # one display name per client across years (DSI = Daiichi Sankyo)
+        e["cname"] = _canon(e["client"], canon) or e["client"]
+    q = conn.execute(select(invoices).where((invoices.c.kind == "npf") & (invoices.c.allocation == hy)))
+    groups = {}
+    for r in q:
+        key = (r.po_mapped or r.po or "").strip()
+        if not key:
+            continue
+        g = groups.setdefault(key, {"months": {}, "client": r.client or "", "desc": r.description or ""})
+        ym = f"{hy}-{(r.month_no or 0):02d}"
+        g["months"][ym] = g["months"].get(ym, 0) + (r.amount or 0)
+    names = {r.po: (r.engagement, r.client) for r in conn.execute(select(sob_po).where(sob_po.c.year == hy))}
+    eng_by_po = {(e["po"] or "").strip(): e for e in rows if (e["po"] or "").strip()}
+    all_time = defaultdict(float)
+    for po, amt in conn.execute(select(invoices.c.po_mapped, invoices.c.amount).where(invoices.c.kind == "npf")):
+        if po:
+            all_time[po.strip()] += amt or 0
+    hist = []
+    for key, g in groups.items():
+        if key in eng_by_po:                         # a project that continues into the current year: add its 2025 months
+            eng_by_po[key]["months"].update(g["months"])
+            continue
+        nm, cl = names.get(key, (None, None))
+        client = cl or g["client"]
+        hist.append({"id": "h:" + key, "hist": True, "client": client, "cname": _canon(client, canon) or client,
+                     "owner": "", "cy": str(hy), "po": key, "engagement": nm or g["desc"] or key, "project_type": "", "status": "Secured",
+                     "sow": 0, "pf": 0, "planned": 0, "months": g["months"], "act_total": all_time.get(key, 0.0), "act_pf": 0, "invoiced_ytd": 0,
+                     "linked": False, "locked": []})
+    hist.sort(key=lambda h: (h["cname"], h["engagement"]))
+    hm = [f"{hy}-{i:02d}" for i in range(1, 13)] if groups else []
+    inv, exp = [], []
+    for r in conn.execute(select(invoices).where(invoices.c.allocation.in_([hy, fy]))):
+        key = ((r.po_mapped or r.po or "") if r.allocation == hy else (r.po or r.po_mapped or "")).strip()
+        if r.kind == "npf":
+            if r.month_no:
+                inv.append({"n": r.invoice, "po": key, "ym": f"{r.allocation}-{r.month_no:02d}", "a": r.amount or 0, "d": r.date or "", "c": r.client or ""})
+        elif r.month and re.fullmatch(r"\d{4}-\d{2}", r.month) and r.allocation and r.allocation >= 2000:
+            exp.append({"n": r.invoice, "po": (r.po or "").strip(), "ym": r.month, "a": r.amount or 0, "d": r.date or "", "c": r.client or ""})
+    return {"rows": hist, "months": hm, "inv": inv, "exp": exp}
 
 
 @app.post("/api/upload")
@@ -691,10 +746,15 @@ def sob_compute(conn, probable=False, possible=False):
                   "discontinued": sorted(gone), "prior": len(prev),
                   "new_fees": sum(cy[c][y] for c in new), "cont_fees": sum(cy[c][y] for c in cont),
                   "retained": len([c for c in prev if c in cur])}
+    for d_ in detail:
+        d_["cname"] = _canon(d_["client"], canon) or d_["client"]
+    by_client = defaultdict(lambda: defaultdict(float))
+    for d_ in detail:
+        by_client[d_["year"]][d_["cname"]] += d_["total"]
     tc = {y: {t: sorted(([c, v] for (tt, c), v in type_clients[y].items() if tt == t and v > 0.5), key=lambda x: -x[1]) for t in TYPES + ["Not mapped"]} for y in type_clients}
     return {"fy": fy, "years": [y for y in sorted(by_bucket)], "cy_years": years, "buckets": BUCKETS + ["Not yet allocated"], "types": TYPES + ["Not mapped"],
             "by_bucket": {y: dict(v) for y, v in by_bucket.items()}, "by_type": {y: dict(v) for y, v in by_type.items()},
-            "type_clients": tc, "retention": ret, "detail": detail, "unmapped": sorted(um.values(), key=lambda x: -x["amount"]),
+            "type_clients": tc, "retention": ret, "by_client": {y: dict(v) for y, v in by_client.items()}, "detail": detail, "unmapped": sorted(um.values(), key=lambda x: -x["amount"]),
             "unknown_type": sorted(([c, v] for c, v in unknown_type.items()), key=lambda x: -x[1]),
             "include": {"probable": probable, "possible": possible}}
 
