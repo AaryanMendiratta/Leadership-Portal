@@ -409,7 +409,7 @@ function renderProj() {
   drawDetail(rows); drawOutlook(rows, canPlan);
 }
 function projChart(ser, canPlan) {
-  const fy = fyOf(), n = ser.length, W = Math.max(980, n * 36 + 70), H = 250, ml = 50, mr = 10, mt = 20, mb = 38, pw = W - ml - mr, ph = H - mt - mb;
+  const fy = fyOf(), n = ser.length, W = Math.min(1300, Math.max(760, n * 40 + 70)), H = 230, ml = 50, mr = 10, mt = 20, mb = 38, pw = W - ml - mr, ph = H - mt - mb;
   const planV = m => canPlan && P.plan ? (S.plan[m] || null) : null, pyV = m => P.py ? (S.prior_year[(fy - 1) + m.slice(4)] || null) : null;
   const max = Math.max(1, ...ser.map(x => x.total), ...ser.map(x => planV(x.m) || 0), ...ser.map(x => pyV(x.m) || 0));
   const step = niceStep(max / 4), top = Math.ceil(max / step) * step, band = pw / n, bw = Math.min(40, band * 0.66), y = v => mt + ph - ph * v / top;
@@ -427,7 +427,7 @@ function projChart(ser, canPlan) {
   const line = (f, col, dash) => { const pts = ser.map((x, i) => [ml + band * i + band / 2, f(x.m)]).filter(q => q[1] != null); if (pts.length) g += `<polyline fill="none" stroke="${col}" stroke-width="1.8" ${dash ? 'stroke-dasharray="5 3"' : ""} points="${pts.map(q => q[0] + "," + y(q[1])).join(" ")}"/>` + pts.map(q => `<circle cx="${q[0]}" cy="${y(q[1])}" r="2.2" fill="${col}"/>`).join(""); };
   line(planV, "#000", true); line(pyV, C.light, false);
   g += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/>`;
-  return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" width="${W}" style="max-width:none;min-width:100%" role="img" aria-label="Monthly projections">${g}</svg></div>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px;display:block;margin:0 auto" role="img" aria-label="Monthly projections">${g}</svg>`;
 }
 /* breakup of the selected month: by client / project / invoice / status */
 const BY = {client: "Client", project: "Project", invoice: "Invoice", status: "Status"};
