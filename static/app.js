@@ -373,6 +373,7 @@ function renderProj() {
   const ytd = fser.filter(x => isAct(x.m)).reduce((a, x) => a + x.actual, 0);
   const savedFees = P.fees; P.fees = "pf";
   const pfRange = projSeries(months, rows).reduce((a, x) => a + x.total, 0), pfLe = projSeries(fyMonths, rows).reduce((a, x) => a + x.total, 0);                       // year-on-year and plan comparisons are always professional fees (2025 T&E is not in the workbook)
+  const pyFull = projSeries(fyMonths.map(m => (fyN - 1) + m.slice(4)), rows).reduce((a, x) => a + x.actual, 0);
   const ytdPF = projSeries(ytdMonths, rows).reduce((a, x) => a + x.actual, 0);
   const pyMonths = ytdMonths.map(m => (fyN - 1) + m.slice(4)), pyYtd = projSeries(pyMonths, rows).reduce((a, x) => a + x.actual, 0);
   P.fees = savedFees;
@@ -397,7 +398,7 @@ function renderProj() {
     <div class="sumpanel"><h3>Summary</h3>
       ${kpi(`Selected range`, mm(sumK("total")), [`${mlab(months[0])} to ${mlab(months[months.length - 1])}`, `Actuals ${mm(sumK("actual"))} + Forecast ${mm(sumK("total") - sumK("actual"))}`, P.fees === "total" ? `Professional fees ${mm(pfRange)} + T&E / pass-through ${mm(sumK("total") - pfRange)}` : `Professional fees only (switch to Total fees to add T&E)`])}
       ${kpi(`YTD ${fy} invoiced`, mm(ytd), [`${ytdLab}, actuals only`, `vs YTD ${fyN - 1}: ${chg(ytdPF, pyYtd)} (${mm(pyYtd)})${P.fees === "total" ? " - professional fees basis" : ""}`, canPlan ? `vs YTD ${fy} plan: ${pctOf(ytdPF, planYtd)} of ${mm(planYtd)}` : `YTD plan shown for all clients only`])}
-      ${kpi(`CY${fy} Latest Estimate`, mm(le), [`= YTD ${fy} ${mm(ytd)} + forecast ${mm(fcst)}`, P.fees === "total" ? `of which T&E / pass-through ${mm(le - pfLe)}` : "Professional fees only", `Forecast = ${inc}, ${fcLab}`])}
+      ${kpi(`CY${fy} LE as % of CY${fyN - 1}`, pyFull ? pctOf(pfLe, pyFull) : "n/a", [`CY${fy} LE ${mm(pfLe)} / CY${fyN - 1} actuals ${mm(pyFull)}`, pyFull ? `Change vs CY${fyN - 1}: ${chg(pfLe, pyFull)}` : `No CY${fyN - 1} data for this selection`, `LE = YTD actuals + forecast (${inc}); professional fees`])}
       ${kpi(`CY${fy} LE as % of plan`, canPlan ? pctOf(pfLe, planFy) : "n/a", [canPlan ? `CY${fy} Latest Estimate (professional fees) ${mm(pfLe)} / full-year plan ${mm(planFy)}` : `Plan shown for all clients only`])}
     </div></div>
   <div id="pDetail"></div><div id="pOutlook"></div>`;
@@ -696,11 +697,11 @@ function sobCategory(cats, byYear, COL, mode) {
     call = cats.filter(t => (d.type_clients[yr] || {})[t]?.length).map(t => `<li><b>${t}</b>: ${mm((d.by_type[yr] || {})[t])} - ${d.type_clients[yr][t].slice(0, 5).map(([c, v]) => `${esc(c)} ${mm(v)}`).join(", ")}</li>`).join("");
   }
   const tbl = yearTable(mode === "bucket" ? "Bucket" : "Customer type", series.map(s => ({name: s.name, color: s.color, v: s.values[yi], p: yi > 0 ? s.values[yi - 1] : 0})), d, years);
-  body.innerHTML = `<div class="sob2"><div class="chartbox"><h3>${title}</h3><div class="note">Click a year to see its numbers on the right and its engagement list below.</div>
+  body.innerHTML = `<div class="sob2"><div class="chartbox"><h3>${title}</h3><div class="note">Click a year to see its numbers on the right.</div>
       ${sobChart({labels: years.map(y => ylab(y, d)), keys: years, series}, 720, 340)}</div>
     <div class="chartbox"><h3>${esc(ylab(yr, d))} call-outs</h3><ul class="call">${call || "<li>No data for this year</li>"}</ul>${tbl}</div></div>
-    <div id="sobDetail"></div>${mode === "bucket" ? unmappedPanel(d) : unknownTypePanel(d)}`;
-  wireSob(); sobDetail(mode);
+    ${mode === "bucket" ? unmappedPanel(d) : unknownTypePanel(d)}`;
+  wireSob();
 }
 function sobDetail(mode) {
   const d = SB.data, y = +SB.year, yearRows = d.detail.filter(r => r.year === y);
@@ -727,19 +728,18 @@ const CPAL = [C.red, C.grey, C.teal, C.gold, C.blue, "#196B24", "#E06666", "#A6A
 function sobByClient() {
   const d = SB.data, years = d.years, body = $("#sobBody"), yi = years.indexOf(+SB.year);
   const tots = {}; years.forEach(y => Object.entries(d.by_client[y] || {}).forEach(([c, v]) => tots[c] = (tots[c] || 0) + v));
-  const ranked = Object.keys(tots).sort((a, b) => tots[b] - tots[a]), top = ranked.slice(0, 13), rest = ranked.slice(13);
-  const series = top.map((c, i) => ({name: c, color: CPAL[i], values: years.map(y => (d.by_client[y] || {})[c] || 0)}));
-  if (rest.length) series.push({name: "Other clients", color: "#D9D9D9", values: years.map(y => rest.reduce((a, c) => a + ((d.by_client[y] || {})[c] || 0), 0))});
+  const ranked = Object.keys(tots).filter(c => tots[c] > 0.5).sort((a, b) => tots[b] - tots[a]);
+  const clr = i => i < CPAL.length ? CPAL[i] : `hsl(${(i * 137.5) % 360} ${48 + (i % 3) * 10}% ${38 + (i % 4) * 8}%)`;
+  const series = ranked.map((c, i) => ({name: c, color: clr(i), values: years.map(y => (d.by_client[y] || {})[c] || 0)}));
   const prevI = yi > 0 ? yi - 1 : null;
   const rows = series.map(s => ({name: s.name, color: s.color, other: s.name === "Other clients", v: s.values[yi], p: prevI != null ? s.values[prevI] : 0}));
   const tbl = yearTable("Client", rows, d, years, true);
   const cur = d.by_client[+SB.year] || {}, prv = prevI != null ? (d.by_client[years[prevI]] || {}) : {};
   const n = Object.values(cur).filter(v => v > 0.5).length, np = Object.values(prv).filter(v => v > 0.5).length;
-  body.innerHTML = `<div class="sob2"><div class="chartbox"><h3>Professional fees by client ($MM)</h3><div class="note">Click a year to see its numbers on the right and its engagement list below.</div>
+  body.innerHTML = `<div class="sob2"><div class="chartbox"><h3>Professional fees by client ($MM)</h3><div class="note">Click a year to see its numbers on the right.</div>
       ${stackedYears({W: 720, H: 340, labels: years.map(y => ylab(y, d)), keys: years, series})}</div>
-    <div class="chartbox"><h3>Client contribution: ${esc(ylab(+SB.year, d))}</h3><div class="note">${n} clients${prevI != null ? ` (${np} in ${years[prevI]})` : ""}. Colours = chart legend; smaller clients are grouped as Other.</div><div style="height:6px"></div>${tbl}</div></div>
-    <div id="sobDetail"></div>`;
-  wireSob(); sobDetail("client");
+    <div class="chartbox"><h3>Client contribution: ${esc(ylab(+SB.year, d))}</h3><div class="note">${n} clients${prevI != null ? ` (${np} in ${years[prevI]})` : ""}. Colours = chart legend; every client is listed.</div><div style="height:6px"></div>${tbl}</div></div>`;
+  wireSob();
 }
 function wireSob() {
   const p = $("#tab-sob");
