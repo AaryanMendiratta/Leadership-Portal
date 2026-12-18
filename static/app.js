@@ -263,7 +263,7 @@ function invRow(r) {
 
 // ---------------------------------------------------------------- Tab: Monthly Projections
 const P = {probable: false, possible: false, from: null, to: null, client: "__all", project: "__all", fees: "pf", plan: true, py: false, sel: null, by: "client"};
-const PCOL = {actual: C.grey, secured: C.red, probable: C.teal, possible: C.gold};
+const PCOL = {actual: "#636569", secured: C.teal, probable: "#7FD0CB", possible: C.gold};   // colours of slide 6
 const kfmt = v => { v = Math.round((v || 0) / 1000); return v === 0 ? "-" : (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("en-US") + "K"; };
 const mm = v => "$" + ((v || 0) / 1e6).toFixed(2) + "M";
 const mlab = m => MON[+m.slice(5) - 1] + "-" + m.slice(2, 4);
@@ -385,11 +385,11 @@ function renderProj() {
   const kpi = (h, v, lines) => `<div class="k"><div class="kh">${h}</div><div class="kv">${v}</div>${lines.map(l => `<div class="ks">${l}</div>`).join("")}</div>`;
   const pctOf = (a, b) => b ? Math.round(a / b * 100) + "%" : "n/a";
   const chg = (a, b) => b ? (a / b - 1 >= 0 ? "+" : "") + (Math.round((a / b - 1) * 1000) / 10) + "%" : "n/a";
-  p.innerHTML = `<div class="bar"><h2>Monthly Projections: Actuals and Forecast</h2><span class="sp"></span><span class="note">Actuals through ${mlab(S.actuals)} come from Invoice Data; later months are forecast. ${feeNote()}.</span></div>
+  p.innerHTML = `<div class="bar"><h2>Monthly Projections: Actuals and Forecast</h2></div>
   <div class="ctl">${f.include}${f.fees}${f.range}${f.client}
     <div><b>Overlay</b> <label><input type="checkbox" id="pPlan" ${P.plan ? "checked" : ""} ${canPlan ? "" : "disabled"}> CY${fy} Plan</label><label><input type="checkbox" id="pPy" ${P.py ? "checked" : ""}> CY${fyN - 1} actuals</label></div></div>
   ${backendWarn()}${f.chips}<div class="mpgrid">
-    <div class="chartbox"><h3>Monthly invoiced ${P.fees === "total" ? "total fees" : "professional fees"} ($K)</h3>
+    <div class="chartbox slcard"><h3>Monthly ${P.fees === "total" ? "Total" : "Professional"} Fees: Actuals + LE ($K)</h3>
       <div class="legend"><span><i style="background:${PCOL.actual}"></i>Actuals</span><span><i style="background:${PCOL.secured}"></i>Secured</span>
         ${P.probable ? `<span><i style="background:${PCOL.probable}"></i>Probable</span>` : ""}${P.possible ? `<span><i style="background:${PCOL.possible}"></i>Possible</span>` : ""}
         ${P.plan && canPlan ? `<span><i class="ln" style="border-color:#000"></i>CY${fy} Plan</span>` : ""}${P.py ? `<span><i class="ln" style="border-color:${C.light}"></i>CY${fyN - 1} actuals</span>` : ""}
@@ -414,13 +414,13 @@ function projChart(ser, canPlan) {
   const max = Math.max(1, ...ser.map(x => x.total), ...ser.map(x => planV(x.m) || 0), ...ser.map(x => pyV(x.m) || 0));
   const step = niceStep(max / 4), top = Math.ceil(max / step) * step, band = pw / n, bw = Math.min(40, band * 0.66), y = v => mt + ph - ph * v / top;
   let g = "";
-  for (let t = 0; t <= top + 1e-6; t += step) g += `<line x1="${ml}" x2="${ml + pw}" y1="${y(t)}" y2="${y(t)}" stroke="#E5E5E5"/><text x="${ml - 6}" y="${y(t) + 4}" font-size="10" fill="#595959" text-anchor="end">${Math.round(t / 1000).toLocaleString()}</text>`;
+  for (let t = 0; t <= top + 1e-6; t += step) void 0;
   ser.forEach((x, i) => { if (x.m === P.sel) g += `<rect x="${ml + band * i + 2}" y="${mt - 8}" width="${band - 4}" height="${ph + 8}" fill="#F2F2F2"/>`; });
   const rot = band < 44;
   ser.forEach((x, i) => {
     const cx = ml + band * i + band / 2; let acc = 0;
     ["actual", "secured", "probable", "possible"].forEach(k => { const v = x[k]; if (!v) return; g += `<rect x="${cx - bw / 2}" y="${y(acc + v)}" width="${bw}" height="${ph * v / top}" fill="${PCOL[k]}"><title>${mlab(x.m)} ${k}: ${usd(v)}</title></rect>`; acc += v; });
-    if (x.total) g += `<text x="${cx}" y="${y(x.total) - 4}" font-size="9.5" text-anchor="middle">${Math.round(x.total / 1000).toLocaleString()}</text>`;
+    if (x.total) g += `<text x="${cx}" y="${y(x.total) - 4}" font-size="10" font-weight="700" fill="#333" text-anchor="middle">${Math.round(x.total / 1000).toLocaleString()}</text>`;
     g += `<text x="${cx}" y="${mt + ph + 14}" font-size="10" text-anchor="${rot ? "end" : "middle"}" ${rot ? `transform="rotate(-40 ${cx} ${mt + ph + 14})"` : ""} fill="${x.m === P.sel ? C.red : "#595959"}" font-weight="${x.m === P.sel ? 700 : 400}">${mlab(x.m)}</text>`;
     g += `<rect class="hit" data-m="${x.m}" x="${cx - band / 2}" y="${mt - 8}" width="${band}" height="${ph + 40}" fill="transparent" style="cursor:pointer"><title>${mlab(x.m)} total: ${usd(x.total)}</title></rect>`;
   });
@@ -472,52 +472,60 @@ function drawDetail(rowsIn) {
     <div class="scroll" style="max-height:380px"><table class="xl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></div>`;
   $("#pBy").onchange = e => { P.by = e.target.value; drawDetail(rows); };
 }
-/* quarterly outlook (slides 4 and 6 of the deck): quarters + full year vs plan and prior year */
+/* quarterly outlook, styled like slide 6 of the deck: quarters on the left, full year on the right */
 function drawOutlook(rows, canPlan) {
-  const fy = fyOf(), fyN = +fy, hasPY = (S.hist_months || []).length > 0;
+  const fy = fyOf(), fyN = +fy, hasPY = (S.hist_months || []).length > 0, k = ["actual", "secured", "probable", "possible"];
   const qm = q => S.months.filter(m => m.startsWith(fy) && Math.floor((+m.slice(5) - 1) / 3) === q);
   const Q = [0, 1, 2, 3].map(q => { const s = projSeries(qm(q), rows), o = {q: "Q" + (q + 1), actual: 0, secured: 0, probable: 0, possible: 0};
-    s.forEach(x => { o.actual += x.actual; o.secured += x.secured; o.probable += x.probable; o.possible += x.possible; });
-    o.total = o.actual + o.secured + o.probable + o.possible;
+    s.forEach(x => k.forEach(c => o[c] += x[c]));
+    o.total = k.reduce((a, c) => a + o[c], 0);
     o.plan = canPlan ? qm(q).reduce((a, m) => a + (S.plan[m] || 0), 0) : null;
     o.py = hasPY ? projSeries(qm(q).map(m => (fyN - 1) + m.slice(4)), rows).reduce((a, x) => a + x.actual, 0) : null; return o; });
-  const FY = {actual: 0, secured: 0, probable: 0, possible: 0}; Q.forEach(o => ["actual", "secured", "probable", "possible"].forEach(k => FY[k] += o[k]));
-  const fyTot = FY.actual + FY.secured + FY.probable + FY.possible, planFy = canPlan ? Q.reduce((a, o) => a + o.plan, 0) : null, pyFy = hasPY ? Q.reduce((a, o) => a + o.py, 0) : null;
-  const W = 1120, H = 330, mt = 34, mb = 40, ph = H - mt - mb, k = ["actual", "secured", "probable", "possible"];
-  let g = "";
-  // left panel: quarters ($K)
-  const lx = 56, lw = 600, qmax = Math.max(1, ...Q.map(o => Math.max(o.total, o.plan || 0, o.py || 0))), qs = niceStep(qmax / 4), qt = Math.ceil(qmax / qs) * qs, qy = v => mt + ph - ph * v / qt;
-  g += `<text x="${lx}" y="16" font-size="12" font-weight="700" fill="#595959">Quarterly invoicing ($K)</text>`;
-  for (let t = 0; t <= qt + 1e-6; t += qs) g += `<line x1="${lx}" x2="${lx + lw}" y1="${qy(t)}" y2="${qy(t)}" stroke="#E5E5E5"/><text x="${lx - 6}" y="${qy(t) + 4}" font-size="10" text-anchor="end" fill="#595959">${Math.round(t / 1000).toLocaleString()}</text>`;
-  const qb = lw / 4;
+  const FY = {actual: 0, secured: 0, probable: 0, possible: 0}; Q.forEach(o => k.forEach(c => FY[c] += o[c]));
+  const fyTot = k.reduce((a, c) => a + FY[c], 0), planFy = canPlan ? Q.reduce((a, o) => a + o.plan, 0) : null, pyFy = hasPY ? Q.reduce((a, o) => a + o.py, 0) : null;
+  const show = {actual: true, secured: true, probable: P.probable, possible: P.possible};
+  const inkOn = c => c === "probable" || c === "possible" ? "#1a1a1a" : "#fff";
+  const box = (x, y, t, anchor) => `<rect x="${anchor === "end" ? x - 6 - t.length * 5.6 : x - 2}" y="${y - 10}" width="${t.length * 5.6 + 8}" height="14" fill="#fff" stroke="#1a1a1a" stroke-width=".8"/><text x="${anchor === "end" ? x - 2 : x + 2}" y="${y + 1}" font-size="9.5" font-weight="700" text-anchor="${anchor}" fill="#1a1a1a">${t}</text>`;
+  /* left: quarters ($K) */
+  const W1 = 780, H1 = 300, mt = 30, mb = 28, ph = H1 - mt - mb, x0 = 30, lw = W1 - 60, qb = lw / 4, bw = 92;
+  const qmax = Math.max(1, ...Q.map(o => Math.max(o.total, o.plan || 0, o.py || 0))), qt = qmax * 1.12, qy = v => mt + ph - ph * v / qt;
+  let a = "";
   Q.forEach((o, i) => {
-    const cx = lx + qb * i + qb / 2, bw = 74; let acc = 0;
-    k.forEach(s => { const v = o[s]; if (!v) return; const h = ph * v / qt; g += `<rect x="${cx - bw / 2}" y="${qy(acc + v)}" width="${bw}" height="${h}" fill="${PCOL[s]}"><title>${o.q} ${s}: ${usd(v)}</title></rect>`; if (h > 15) g += `<text x="${cx}" y="${qy(acc + v) + h / 2 + 4}" font-size="10" text-anchor="middle" fill="${s === "possible" ? "#000" : "#fff"}">${Math.round(v / 1000).toLocaleString()}</text>`; acc += v; });
-    g += `<text x="${cx}" y="${qy(o.total) - 6}" font-size="11" font-weight="700" text-anchor="middle">${Math.round(o.total / 1000).toLocaleString()}</text>`;
-    if (o.plan) g += `<line x1="${cx - 50}" x2="${cx + 50}" y1="${qy(o.plan)}" y2="${qy(o.plan)}" stroke="#000" stroke-width="3"/><text x="${cx + 54}" y="${qy(o.plan) + 4}" font-size="10">${Math.round(o.plan / 1000).toLocaleString()}</text>`;
-    if (o.py) g += `<line x1="${cx - 50}" x2="${cx + 50}" y1="${qy(o.py)}" y2="${qy(o.py)}" stroke="${C.light}" stroke-width="3"/><text x="${cx - 54}" y="${qy(o.py) + 4}" font-size="10" text-anchor="end" fill="#7F7F7F">${Math.round(o.py / 1000).toLocaleString()}</text>`;
-    g += `<text x="${cx}" y="${mt + ph + 16}" font-size="11" text-anchor="middle" fill="#595959">${o.q} ${fy}</text>`;
+    const cx = x0 + qb * i + qb / 2; let acc = 0;
+    k.forEach(c => { const v = o[c]; if (!v) return; const h = ph * v / qt;
+      a += `<rect x="${cx - bw / 2}" y="${qy(acc + v)}" width="${bw}" height="${h}" fill="${PCOL[c]}"><title>${o.q} ${c}: ${usd(v)}</title></rect>`;
+      if (h > 16) a += `<text x="${cx}" y="${qy(acc + v) + h / 2 + 4}" font-size="10" font-weight="700" text-anchor="middle" fill="${inkOn(c)}">${Math.round(v / 1000).toLocaleString()}</text>`; acc += v; });
+    a += `<text x="${cx}" y="${qy(o.total) - 7}" font-size="11.5" font-weight="700" text-anchor="middle" fill="#333">${Math.round(o.total / 1000).toLocaleString()}</text>`;
+    if (o.plan) a += `<line x1="${cx - bw / 2 - 18}" x2="${cx - bw / 2 + 6}" y1="${qy(o.plan)}" y2="${qy(o.plan)}" stroke="#1a1a1a" stroke-width="5"/>` + box(cx - bw / 2 - 20, qy(o.plan) + 4, Math.round(o.plan / 1000).toLocaleString(), "end");
+    if (o.py) a += `<line x1="${cx + bw / 2 - 6}" x2="${cx + bw / 2 + 18}" y1="${qy(o.py)}" y2="${qy(o.py)}" stroke="#A6A6A6" stroke-width="5"/>` + box(cx + bw / 2 + 20, qy(o.py) + 4, Math.round(o.py / 1000).toLocaleString(), "start");
+    a += `<line x1="${cx - qb / 2}" x2="${cx - qb / 2}" y1="${mt + ph}" y2="${mt + ph + 5}" stroke="#A6A6A6"/><text x="${cx}" y="${mt + ph + 19}" font-size="11" text-anchor="middle" fill="#404040">${o.q}-${fy.slice(2)}</text>`;
   });
-  g += `<line x1="${lx}" x2="${lx + lw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/>`;
-  // right panel: full year ($MM)
-  const rx = 730, rw = 360, fmax = Math.max(1, fyTot, planFy || 0, pyFy || 0), fs = niceStep(fmax / 4), ft = Math.ceil(fmax / fs) * fs, fyY = v => mt + ph - ph * v / ft;
-  g += `<text x="${rx}" y="16" font-size="12" font-weight="700" fill="#595959">Full year ($MM)</text>`;
-  for (let t = 0; t <= ft + 1e-6; t += fs) g += `<line x1="${rx}" x2="${rx + rw}" y1="${fyY(t)}" y2="${fyY(t)}" stroke="#E5E5E5"/><text x="${rx - 6}" y="${fyY(t) + 4}" font-size="10" text-anchor="end" fill="#595959">${(t / 1e6).toFixed(1)}</text>`;
+  a += `<line x1="${x0}" x2="${x0 + lw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/><line x1="${x0 + lw}" x2="${x0 + lw}" y1="${mt + ph}" y2="${mt + ph + 5}" stroke="#A6A6A6"/>`;
+  /* right: full year ($MM) */
+  const W2 = 440, fmax = Math.max(1, fyTot, planFy || 0, pyFy || 0), ft = fmax * 1.12, fyY = v => mt + ph - ph * v / ft, fx0 = 10, fw = 300;
   const bars = [];
-  if (hasPY) bars.push({lab: `CY${fyN - 1} Actuals`, parts: [[pyFy, C.light, "Actuals"]]});
-  if (canPlan) bars.push({lab: `CY${fy} Plan`, parts: [[planFy, "#D9D9D9", "Plan"]]});
-  bars.push({lab: `CY${fy} Estimate`, parts: k.map(s => [FY[s], PCOL[s], s])});
-  const fb = rw / bars.length;
-  bars.forEach((b, i) => { const cx = rx + fb * i + fb / 2, bw = 66; let acc = 0;
-    b.parts.forEach(([v, col, ttl]) => { if (!v) return; const h = ph * v / ft; g += `<rect x="${cx - bw / 2}" y="${fyY(acc + v)}" width="${bw}" height="${h}" fill="${col}"><title>${b.lab} ${ttl}: ${usd(v)}</title></rect>`; if (h > 15) g += `<text x="${cx}" y="${fyY(acc + v) + h / 2 + 4}" font-size="10" text-anchor="middle" fill="${col === PCOL.possible || col === "#D9D9D9" || col === C.light ? "#000" : "#fff"}">${(v / 1e6).toFixed(2)}</text>`; acc += v; });
-    g += `<text x="${cx}" y="${fyY(acc) - 6}" font-size="11" font-weight="700" text-anchor="middle">$${(acc / 1e6).toFixed(2)}M</text><text x="${cx}" y="${mt + ph + 16}" font-size="11" text-anchor="middle" fill="#595959">${b.lab}</text>`; });
-  g += `<line x1="${rx}" x2="${rx + rw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/>`;
+  if (hasPY) bars.push({lab: `CY${fyN - 1} Actuals`, parts: [[pyFy, "#A6A6A6", "#1a1a1a", "Actuals"]]});
+  if (canPlan) bars.push({lab: `CY${fy} Plan`, parts: [[planFy, "#8B8982", "#fff", "Plan"]]});
+  bars.push({lab: `CY${fy} Pipeline`, parts: k.filter(c => show[c]).map(c => [FY[c], PCOL[c], inkOn(c), c])});
+  const fb = fw / bars.length; let b = "";
+  bars.forEach((r, i) => { const cx = fx0 + fb * i + fb / 2, w = 64; let acc = 0;
+    r.parts.forEach(([v, col, ink, ttl]) => { if (!v) return; const h = ph * v / ft;
+      b += `<rect x="${cx - w / 2}" y="${fyY(acc + v)}" width="${w}" height="${h}" fill="${col}"><title>${r.lab} ${ttl}: ${usd(v)}</title></rect>`;
+      if (h > 16) b += `<text x="${cx}" y="${fyY(acc + v) + h / 2 + 4}" font-size="10" font-weight="700" text-anchor="middle" fill="${ink}">$${(v / 1e6).toFixed(2)}</text>`; acc += v; });
+    b += `<text x="${cx}" y="${fyY(acc) - 7}" font-size="11.5" font-weight="700" text-anchor="middle" fill="#333">$${(acc / 1e6).toFixed(2)}M</text><line x1="${cx - fb / 2}" x2="${cx - fb / 2}" y1="${mt + ph}" y2="${mt + ph + 5}" stroke="#A6A6A6"/><text x="${cx}" y="${mt + ph + 19}" font-size="10.5" text-anchor="middle" fill="#404040">${r.lab}</text>`; });
+  b += `<line x1="${fx0}" x2="${fx0 + fw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/><line x1="${fx0 + fw}" x2="${fx0 + fw}" y1="${mt + ph}" y2="${mt + ph + 5}" stroke="#A6A6A6"/>`;
+  const lg = [["possible", "Possible"], ["probable", "Probable"], ["secured", "Secured"], ["actual", "Actuals"]].filter(([c]) => show[c]);
+  lg.forEach(([c, t], i) => { b += `<rect x="${fx0 + fw + 16}" y="${mt + 40 + i * 20}" width="10" height="10" fill="${PCOL[c]}"/><text x="${fx0 + fw + 32}" y="${mt + 49 + i * 20}" font-size="10.5" fill="#404040">${t}</text>`; });
   const inc = ["Secured", P.probable && "Probable", P.possible && "Possible"].filter(Boolean).join(" + ");
-  $("#pOutlook").innerHTML = `<div class="chartbox" style="margin-top:12px"><h3>CY${fy} Outlook: Quarterly Invoicing and Full Year vs Plan and CY${fyN - 1}</h3>
-    <div class="legend"><span><i style="background:${PCOL.actual}"></i>Actuals (YTD through ${mlab(S.actuals)})</span><span><i style="background:${PCOL.secured}"></i>Secured</span>${P.probable ? `<span><i style="background:${PCOL.probable}"></i>Probable</span>` : ""}${P.possible ? `<span><i style="background:${PCOL.possible}"></i>Possible</span>` : ""}
-      ${canPlan ? `<span><i class="ln" style="border-color:#000;border-top-style:solid;border-top-width:3px"></i>Quarterly plan</span>` : ""}${hasPY ? `<span><i class="ln" style="border-color:${C.light};border-top-style:solid;border-top-width:3px"></i>CY${fyN - 1} actuals</span>` : ""}</div>
-    <div class="note">Estimate = YTD actuals + ${inc} forecast. ${canPlan ? "" : "Plan is shown for all clients only. "}${feeNote()}.</div>
-    <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px" role="img" aria-label="CY${fy} outlook">${g}</svg></div>`;
+  const pct = canPlan && planFy ? Math.round(fyTot / planFy * 100) + "% of plan" : "";
+  $("#pOutlook").innerHTML = `<div class="two3" style="margin-top:14px">
+    <div class="chartbox slcard"><h3>Quarterly Professional Fees: Actuals + LE ($K)</h3>
+      <div class="legend"><span><i style="background:${PCOL.actual}"></i>Actuals</span><span><i style="background:${PCOL.secured}"></i>Secured</span>${P.probable ? `<span><i style="background:${PCOL.probable}"></i>Probable</span>` : ""}${P.possible ? `<span><i style="background:${PCOL.possible}"></i>Possible</span>` : ""}
+        ${canPlan ? `<span><i style="background:#1a1a1a;height:5px"></i>Plan</span>` : ""}${hasPY ? `<span><i style="background:#A6A6A6;height:5px"></i>CY${fyN - 1} actuals</span>` : ""}</div>
+      <svg viewBox="0 0 ${W1} ${H1}" width="100%" role="img" aria-label="Quarterly invoicing">${a}</svg></div>
+    <div class="chartbox slcard"><h3>Full Year ${fy} ($MM)</h3>
+      <svg viewBox="0 0 ${W2} ${H1}" width="100%" role="img" aria-label="Full year">${b}</svg>
+      <ul class="sl-b"><li>LE (${inc}): <b>$${(fyTot / 1e6).toFixed(2)}M</b>${pct ? " &ndash; " + pct : ""}</li>${hasPY && pyFy ? `<li>vs CY${fyN - 1} actuals ($${(pyFy / 1e6).toFixed(2)}M): <b>${(fyTot / pyFy - 1 >= 0 ? "+" : "") + ((fyTot / pyFy - 1) * 100).toFixed(1)}%</b></li>` : ""}</ul></div></div>`;
 }
 
 // ---------------------------------------------------------------- Tab: Project Review (table, project level)
@@ -554,7 +562,7 @@ function renderReview() {
     body += g.rows.map(projRow).join("") || `<tr><td colspan="${NC}" class="note" style="padding:4px 10px">No projects</td></tr>`;
     if (rows.length) body += totRow(`${g.st} total`, rows); });
   body += totRow("Grand total", all);
-  p.innerHTML = `<div class="bar"><h2>Project Review</h2><span class="sp"></span><span class="note">One row per project. Actuals through ${mlab(S.actuals)}; shaded months are forecast. ${feeNote()}. On-Hold, Lost and For 2027 projects are not shown.</span></div>
+  p.innerHTML = `<div class="bar"><h2>Project Review</h2></div>
   <div class="ctl">${f.include}
     <div><b>Show</b><label><input type="checkbox" id="rAct" ${RV.act ? "checked" : ""}> Active</label><label><input type="checkbox" id="rIn" ${RV.inact ? "checked" : ""}> Inactive</label></div>
     ${f.fees}${f.range}${f.client}
