@@ -487,20 +487,28 @@ function drawOutlook(rows, canPlan) {
   const inkOn = c => c === "probable" || c === "possible" ? "#1a1a1a" : "#fff";
   const box = (x, y, t, anchor) => `<rect x="${anchor === "end" ? x - 6 - t.length * 5.6 : x - 2}" y="${y - 10}" width="${t.length * 5.6 + 8}" height="14" fill="#fff" stroke="#1a1a1a" stroke-width=".8"/><text x="${anchor === "end" ? x - 2 : x + 2}" y="${y + 1}" font-size="9.5" font-weight="700" text-anchor="${anchor}" fill="#1a1a1a">${t}</text>`;
   /* left: quarters ($K) */
-  const W1 = 780, H1 = 300, mt = 30, mb = 28, ph = H1 - mt - mb, x0 = 30, lw = W1 - 60, qb = lw / 4, bw = 92;
+  const W1 = 780, H1 = 320, mt = 30, mb = 48, ph = H1 - mt - mb, x0 = 30, lw = W1 - 60, qb = lw / 4;
   const qmax = Math.max(1, ...Q.map(o => Math.max(o.total, o.plan || 0, o.py || 0))), qt = qmax * 1.12, qy = v => mt + ph - ph * v / qt;
   let a = "";
+  const bw = 44, gap = 8, lab = (cx, y, t, w) => `<text x="${cx}" y="${y}" font-size="${w ? 11.5 : 10.5}" font-weight="700" text-anchor="middle" fill="#333">${t}</text>`;
   Q.forEach((o, i) => {
-    const cx = x0 + qb * i + qb / 2; let acc = 0;
-    k.forEach(c => { const v = o[c]; if (!v) return; const h = ph * v / qt;
-      a += `<rect x="${cx - bw / 2}" y="${qy(acc + v)}" width="${bw}" height="${h}" fill="${PCOL[c]}"><title>${o.q} ${c}: ${usd(v)}</title></rect>`;
-      if (h > 16) a += `<text x="${cx}" y="${qy(acc + v) + h / 2 + 4}" font-size="10" font-weight="700" text-anchor="middle" fill="${inkOn(c)}">${Math.round(v / 1000).toLocaleString()}</text>`; acc += v; });
-    a += `<text x="${cx}" y="${qy(o.total) - 7}" font-size="11.5" font-weight="700" text-anchor="middle" fill="#333">${Math.round(o.total / 1000).toLocaleString()}</text>`;
-    if (o.plan) a += `<line x1="${cx - bw / 2 - 18}" x2="${cx - bw / 2 + 6}" y1="${qy(o.plan)}" y2="${qy(o.plan)}" stroke="#1a1a1a" stroke-width="5"/>` + box(cx - bw / 2 - 20, qy(o.plan) + 4, Math.round(o.plan / 1000).toLocaleString(), "end");
-    if (o.py) a += `<line x1="${cx + bw / 2 - 6}" x2="${cx + bw / 2 + 18}" y1="${qy(o.py)}" y2="${qy(o.py)}" stroke="#A6A6A6" stroke-width="5"/>` + box(cx + bw / 2 + 20, qy(o.py) + 4, Math.round(o.py / 1000).toLocaleString(), "start");
-    a += `<line x1="${cx - qb / 2}" x2="${cx - qb / 2}" y1="${mt + ph}" y2="${mt + ph + 5}" stroke="#A6A6A6"/><text x="${cx}" y="${mt + ph + 19}" font-size="11" text-anchor="middle" fill="#404040">${o.q}-${fy.slice(2)}</text>`;
+    const gx = x0 + qb * i + qb / 2, cols = [];
+    if (o.py != null) cols.push("py"); if (o.plan != null) cols.push("plan"); cols.push("le");
+    const gw = cols.length * bw + (cols.length - 1) * gap;
+    cols.forEach((c, j) => {
+      const cx = gx - gw / 2 + j * (bw + gap) + bw / 2, K = v => Math.round(v / 1000).toLocaleString();
+      if (c === "py") { a += `<rect x="${cx - bw / 2}" y="${qy(o.py)}" width="${bw}" height="${ph * o.py / qt}" fill="#D0D0D0"><title>${o.q} CY${fyN - 1} actuals: ${usd(o.py)}</title></rect>` + lab(cx, qy(o.py) - 6, K(o.py)); a += `<text x="${cx}" y="${mt + ph + 14}" font-size="9.5" text-anchor="middle" fill="#7F7F7F">CY${String(fyN - 1).slice(2)} Act.</text>`; }
+      else if (c === "plan") { a += `<rect x="${cx - bw / 2 + 1}" y="${qy(o.plan)}" width="${bw - 2}" height="${ph * o.plan / qt}" fill="#fff" stroke="#1a1a1a" stroke-width="1.4" stroke-dasharray="5 3"><title>${o.q} CY${fy} plan: ${usd(o.plan)}</title></rect>` + lab(cx, qy(o.plan) - 6, K(o.plan)); a += `<text x="${cx}" y="${mt + ph + 14}" font-size="9.5" text-anchor="middle" fill="#7F7F7F">Plan</text>`; }
+      else { let acc = 0;
+        k.forEach(ck => { const v = o[ck]; if (!v) return; const h = ph * v / qt;
+          a += `<rect x="${cx - bw / 2}" y="${qy(acc + v)}" width="${bw}" height="${h}" fill="${PCOL[ck]}"><title>${o.q} ${ck}: ${usd(v)}</title></rect>`;
+          if (h > 16) a += `<text x="${cx}" y="${qy(acc + v) + h / 2 + 4}" font-size="10" font-weight="700" text-anchor="middle" fill="${inkOn(ck)}">${K(v)}</text>`; acc += v; });
+        a += lab(cx, qy(o.total) - 6, K(o.total), 1) + `<text x="${cx}" y="${mt + ph + 14}" font-size="9.5" font-weight="700" text-anchor="middle" fill="#404040">CY${fy.slice(2)} LE</text>`; }
+    });
+    a += `<text x="${gx}" y="${mt + ph + 32}" font-size="12" font-weight="700" text-anchor="middle" fill="#404040">${o.q} ${fy}</text>`;
+    if (i) a += `<line x1="${gx - qb / 2}" x2="${gx - qb / 2}" y1="${mt}" y2="${mt + ph + 36}" stroke="#E5E5E5"/>`;
   });
-  a += `<line x1="${x0}" x2="${x0 + lw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/><line x1="${x0 + lw}" x2="${x0 + lw}" y1="${mt + ph}" y2="${mt + ph + 5}" stroke="#A6A6A6"/>`;
+  a += `<line x1="${x0}" x2="${x0 + lw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/>`;
   /* right: full year ($MM) */
   const W2 = 440, fmax = Math.max(1, fyTot, planFy || 0, pyFy || 0), ft = fmax * 1.12, fyY = v => mt + ph - ph * v / ft, fx0 = 10, fw = 300;
   const bars = [];
@@ -519,9 +527,9 @@ function drawOutlook(rows, canPlan) {
   const inc = ["Secured", P.probable && "Probable", P.possible && "Possible"].filter(Boolean).join(" + ");
   const pct = canPlan && planFy ? Math.round(fyTot / planFy * 100) + "% of plan" : "";
   $("#pOutlook").innerHTML = `<div class="two3" style="margin-top:14px">
-    <div class="chartbox slcard"><h3>Quarterly Professional Fees: Actuals + LE ($K)</h3>
+    <div class="chartbox slcard"><h3>Quarterly Professional Fees: CY${fyN - 1} Actuals, CY${fy} Plan and CY${fy} LE ($K)</h3>
       <div class="legend"><span><i style="background:${PCOL.actual}"></i>Actuals</span><span><i style="background:${PCOL.secured}"></i>Secured</span>${P.probable ? `<span><i style="background:${PCOL.probable}"></i>Probable</span>` : ""}${P.possible ? `<span><i style="background:${PCOL.possible}"></i>Possible</span>` : ""}
-        ${canPlan ? `<span><i style="background:#1a1a1a;height:5px"></i>Plan</span>` : ""}${hasPY ? `<span><i style="background:#A6A6A6;height:5px"></i>CY${fyN - 1} actuals</span>` : ""}</div>
+        ${canPlan ? `<span><i style="background:#fff;border:1.4px dashed #1a1a1a;width:9px;height:9px"></i>CY${fy} Plan</span>` : ""}${hasPY ? `<span><i style="background:#D0D0D0"></i>CY${fyN - 1} actuals</span>` : ""}</div>
       <svg viewBox="0 0 ${W1} ${H1}" width="100%" role="img" aria-label="Quarterly invoicing">${a}</svg></div>
     <div class="chartbox slcard"><h3>Full Year ${fy} ($MM)</h3>
       <svg viewBox="0 0 ${W2} ${H1}" width="100%" role="img" aria-label="Full year">${b}</svg>
