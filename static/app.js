@@ -254,10 +254,19 @@ const mlab = m => MON[+m.slice(5) - 1] + "-" + m.slice(2, 4);
 const isAct = m => !!S.actuals && m <= S.actuals;
 const allMonths = () => [...(S.hist_months || []), ...S.months];
 const allRows = () => [...(S.history || []), ...S.engagements];
-const feeNote = () => P.fees === "total" ? "Total fees = professional fees + T&E / pass-through invoices (forecast months are professional fees only)" : "Professional fees only";
+const feeNote = () => P.fees === "total" ? "Total fees = professional fees + T&E / pass-through (actual months: expense invoices; forecast months: remaining T&E + pass-through budget from Forecast Inputs, spread in line with professional fees)" : "Professional fees only (staff time; excludes T&E and pass-through)";
+/* forecast-month uplift for total fees: remaining T&E + pass-through budget / forecast professional fees of the project */
+function teRatio(e) {
+  if (e._tr !== undefined) return e._tr;
+  const budget = (e.te_amt || 0) + (e.ptc_amt || 0), left = Math.max(0, budget - (e.hist ? 0 : (S.expAll[e.po] || 0)));
+  const pf = S.months.reduce((a, m) => a + (!isAct(m) ? (e.months[m] || 0) : 0), 0);
+  return e._tr = pf > 0 ? left / pf : 0;
+}
 
 /* indexes used by the breakup tables: expenses and invoices by PO and month */
 function buildIdx() {
+  [...(S.engagements || []), ...(S.history || [])].forEach(e => { e.cname = e.cname || e.client || "(no client)"; });
+  (S.engagements || []).forEach(e => delete e._tr);
   S.expIdx = {}; S.invIdx = {}; S.expAll = {};
   (S.exp_lite || []).forEach(x => { (S.expIdx[x.po] = S.expIdx[x.po] || {})[x.ym] = (S.expIdx[x.po][x.ym] || 0) + x.a; S.expAll[x.po] = (S.expAll[x.po] || 0) + x.a; });
   (S.inv_lite || []).forEach(x => { (S.invIdx[x.po] = S.invIdx[x.po] || {})[x.ym] = [...((S.invIdx[x.po] || {})[x.ym] || []), x]; });
@@ -265,7 +274,7 @@ function buildIdx() {
 /* amount of one project in one month, split into actual / secured / probable / possible under the current toggles */
 function cell(e, m) {
   let v = e.months[m] || 0; const o = {actual: 0, secured: 0, probable: 0, possible: 0};
-  if (isAct(m) && P.fees === "total") v += (S.expIdx[e.po] || {})[m] || 0;
+  if (P.fees === "total") v = isAct(m) ? v + ((S.expIdx[e.po] || {})[m] || 0) : v * (1 + teRatio(e));
   if (!v) return o;
   if (isAct(m)) o.actual = v;
   else if (e.status === "Secured") o.secured = v;
@@ -276,7 +285,7 @@ function cell(e, m) {
 const cellTot = (e, m) => { const c = cell(e, m); return c.actual + c.secured + c.probable + c.possible; };
 function projRows() { return allRows().filter(e => (P.client === "__all" || e.cname === P.client) && (P.project === "__all" || String(e.id) === P.project)); }
 const clientList = () => [...new Set(allRows().map(e => e.cname))].sort((a, b) => a.localeCompare(b));
-const projectsOf = c => allRows().filter(e => e.cname === c).sort((a, b) => (a.engagement || "").localeCompare(b.engagement || ""));
+const projectsOf = c => allRows().filter(e => e.cname === c && (e.hist || ["Secured", "Probable", "Possible"].includes(e.status)) && allMonths().some(m => (e.months[m] || 0) > 0.5)).sort((a, b) => (a.engagement || "").localeCompare(b.engagement || ""));
 function projSeries(months, rows) {
   rows = rows || projRows();
   return months.map(m => {
@@ -309,7 +318,10 @@ function wireYearBtns(root, rerender) {
 function filterControls(pre) {
   const opts = sel => allMonths().map(m => `<option value="${m}" ${m === sel ? "selected" : ""}>${mlab(m)}</option>`).join("");
   const cl = clientList(), pj = P.client === "__all" ? [] : projectsOf(P.client);
+  const chips = `<div class="chips"><div><span class="chl">Client</span><button class="chip ${P.client === "__all" ? "on" : ""}" data-cl="__all">All clients</button>${cl.map(c => `<button class="chip ${c === P.client ? "on" : ""}" data-cl="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+    ${P.client === "__all" ? "" : `<div><span class="chl">Project</span><button class="chip ${P.project === "__all" ? "on" : ""}" data-pj="__all">All projects</button>${pj.map(e => `<button class="chip ${String(e.id) === P.project ? "on" : ""}" data-pj="${esc(e.id)}" title="${esc(e.engagement || "")}">${esc((e.engagement || "(no name)").slice(0, 46))}${e.po ? " &middot; " + esc(e.po.slice(0, 14)) : ""}</button>`).join("")}</div>`}</div>`;
   return {
+    chips,
     include: `<div><b>Include in forecast</b><label><input type="checkbox" checked disabled> Secured</label>
       <label><input type="checkbox" id="${pre}Prob" ${P.probable ? "checked" : ""}> Probable</label><label><input type="checkbox" id="${pre}Poss" ${P.possible ? "checked" : ""}> Possible</label></div>`,
     fees: `<div title="${esc(feeNote())}"><b>Fees</b><label><input type="radio" name="${pre}Fees" value="pf" ${P.fees === "pf" ? "checked" : ""}> Professional fees</label><label><input type="radio" name="${pre}Fees" value="total" ${P.fees === "total" ? "checked" : ""}> Total fees</label></div>`,
@@ -326,6 +338,9 @@ function wireFilters(pre, rerender) {
   $("#" + pre + "To").onchange = e => { P.to = e.target.value; rerender(); };
   $("#" + pre + "Cl").onchange = e => { P.client = e.target.value; P.project = "__all"; rerender(); };
   $("#" + pre + "Pj").onchange = e => { P.project = e.target.value; rerender(); };
+  const root = $("#" + pre + "Cl").closest(".pane");
+  root.querySelectorAll(".chip[data-cl]").forEach(b => b.onclick = () => { P.client = b.dataset.cl; P.project = "__all"; rerender(); });
+  root.querySelectorAll(".chip[data-pj]").forEach(b => b.onclick = () => { P.project = b.dataset.pj; rerender(); });
 }
 
 function renderProj() {
@@ -339,7 +354,8 @@ function renderProj() {
   const fyMonths = S.months.filter(m => m.startsWith(fy)), fser = projSeries(fyMonths, rows);
   const ytdMonths = fyMonths.filter(isAct), lastAct = ytdMonths[ytdMonths.length - 1] || S.actuals;
   const ytd = fser.filter(x => isAct(x.m)).reduce((a, x) => a + x.actual, 0);
-  const savedFees = P.fees; P.fees = "pf";                       // year-on-year and plan comparisons are always professional fees (2025 T&E is not in the workbook)
+  const savedFees = P.fees; P.fees = "pf";
+  const pfRange = projSeries(months, rows).reduce((a, x) => a + x.total, 0), pfLe = projSeries(fyMonths, rows).reduce((a, x) => a + x.total, 0);                       // year-on-year and plan comparisons are always professional fees (2025 T&E is not in the workbook)
   const ytdPF = projSeries(ytdMonths, rows).reduce((a, x) => a + x.actual, 0);
   const pyMonths = ytdMonths.map(m => (fyN - 1) + m.slice(4)), pyYtd = projSeries(pyMonths, rows).reduce((a, x) => a + x.actual, 0);
   P.fees = savedFees;
@@ -355,17 +371,17 @@ function renderProj() {
   p.innerHTML = `<div class="bar"><h2>Monthly Projections: Actuals and Forecast</h2><span class="sp"></span><span class="note">Actuals through ${mlab(S.actuals)} come from Invoice Data; later months are forecast. ${feeNote()}.</span></div>
   <div class="ctl">${f.include}${f.fees}${f.range}${f.client}
     <div><b>Overlay</b> <label><input type="checkbox" id="pPlan" ${P.plan ? "checked" : ""} ${canPlan ? "" : "disabled"}> CY${fy} Plan</label><label><input type="checkbox" id="pPy" ${P.py ? "checked" : ""}> CY${fyN - 1} actuals</label></div></div>
-  <div class="mpgrid">
+  ${f.chips}<div class="mpgrid">
     <div class="chartbox"><h3>Monthly invoiced ${P.fees === "total" ? "total fees" : "professional fees"} ($K)</h3>
       <div class="legend"><span><i style="background:${PCOL.actual}"></i>Actuals</span><span><i style="background:${PCOL.secured}"></i>Secured</span>
         ${P.probable ? `<span><i style="background:${PCOL.probable}"></i>Probable</span>` : ""}${P.possible ? `<span><i style="background:${PCOL.possible}"></i>Possible</span>` : ""}
         ${P.plan && canPlan ? `<span><i class="ln" style="border-color:#000"></i>CY${fy} Plan</span>` : ""}${P.py ? `<span><i class="ln" style="border-color:${C.light}"></i>CY${fyN - 1} actuals</span>` : ""}
         <span class="note">Click a bar for the breakup</span></div>${projChart(ser, canPlan)}</div>
     <div class="sumpanel"><h3>Summary</h3>
-      ${kpi(`Selected range`, mm(sumK("total")), [`${mlab(months[0])} to ${mlab(months[months.length - 1])}`, `Actuals ${mm(sumK("actual"))} + Forecast ${mm(sumK("total") - sumK("actual"))}`])}
+      ${kpi(`Selected range`, mm(sumK("total")), [`${mlab(months[0])} to ${mlab(months[months.length - 1])}`, `Actuals ${mm(sumK("actual"))} + Forecast ${mm(sumK("total") - sumK("actual"))}`, P.fees === "total" ? `Professional fees ${mm(pfRange)} + T&E / pass-through ${mm(sumK("total") - pfRange)}` : `Professional fees only (switch to Total fees to add T&E)`])}
       ${kpi(`YTD ${fy} invoiced`, mm(ytd), [`${ytdLab}, actuals only`, `vs YTD ${fyN - 1}: ${chg(ytdPF, pyYtd)} (${mm(pyYtd)})${P.fees === "total" ? " - professional fees basis" : ""}`, canPlan ? `vs YTD ${fy} plan: ${pctOf(ytdPF, planYtd)} of ${mm(planYtd)}` : `YTD plan shown for all clients only`])}
-      ${kpi(`CY${fy} Latest Estimate`, mm(le), [`= YTD ${fy} ${mm(ytd)} + forecast ${mm(fcst)}`, `Forecast = ${inc}, ${fcLab}`])}
-      ${kpi(`CY${fy} LE as % of plan`, canPlan ? pctOf(le, planFy) : "n/a", [canPlan ? `CY${fy} Latest Estimate ${mm(le)} / full-year plan ${mm(planFy)}` : `Plan shown for all clients only`])}
+      ${kpi(`CY${fy} Latest Estimate`, mm(le), [`= YTD ${fy} ${mm(ytd)} + forecast ${mm(fcst)}`, P.fees === "total" ? `of which T&E / pass-through ${mm(le - pfLe)}` : "Professional fees only", `Forecast = ${inc}, ${fcLab}`])}
+      ${kpi(`CY${fy} LE as % of plan`, canPlan ? pctOf(pfLe, planFy) : "n/a", [canPlan ? `CY${fy} Latest Estimate (professional fees) ${mm(pfLe)} / full-year plan ${mm(planFy)}` : `Plan shown for all clients only`])}
     </div></div>
   <div id="pDetail"></div><div id="pOutlook"></div>`;
   wireFilters("p", renderProj);
@@ -527,7 +543,7 @@ function renderReview() {
     ${f.fees}${f.range}${f.client}
     <div><input id="rQ" placeholder="Search client, project, PO..." value="${esc(RV.q)}" style="padding:4px 6px;border:1px solid var(--line);width:190px">
       <label><input type="checkbox" id="rOnly" ${RV.onlyRange ? "checked" : ""}> Only projects with amounts in the range</label><button class="btn sm" id="rCsv">Download CSV</button></div></div>
-  <div class="note" style="margin-bottom:8px">${counts.join(" &nbsp;|&nbsp; ")} &nbsp;|&nbsp; <b>Active</b> = has an expected invoice in ${nextM ? mlab(nextM) : "a later month"} or later. <b>Inactive</b> = nothing expected after ${mlab(S.actuals)}.
+  ${f.chips}<div class="note" style="margin-bottom:8px">${counts.join(" &nbsp;|&nbsp; ")} &nbsp;|&nbsp; <b>Active</b> = has an expected invoice in ${nextM ? mlab(nextM) : "a later month"} or later. <b>Inactive</b> = nothing expected after ${mlab(S.actuals)}.
     &nbsp;|&nbsp; <b>Total Invoiced</b> = all invoices on the PO to date (PF + T&E). <b>PF Invoiced</b> = professional fees invoiced to date.</div>
   <div class="scroll"><table class="xl review"><thead><tr><th class="s1" style="min-width:46px">CY</th><th class="s2" style="min-width:150px">Client</th><th style="min-width:260px">Project</th><th style="min-width:110px">PO #</th><th style="min-width:64px">Active / Inactive</th><th>SOW ($)</th><th>PF ($)</th><th>Total Invoiced ($)</th><th>PF Invoiced ($)</th>
    ${months.map(m => `<th class="${m.startsWith(fy) || m < S.months[0] ? "" : "m27"}" style="min-width:70px">${mlab(m)}<br><span style="font-weight:400;font-size:9px">${isAct(m) ? "Actual" : "Forecast"}</span></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
@@ -626,9 +642,13 @@ function sobDetail(mode) {
   $("#sobDetail").innerHTML = `<div class="chartbox" style="margin-top:12px"><div class="bar" style="margin-bottom:6px"><h3 style="margin:0">Engagement to SOB mapping: ${ylab(y, d)} (${rows.length} POs, ${usd(tot)})</h3><span class="sp"></span>
    <label class="lbl">Client <select id="sbCl"><option value="__all">All clients</option>${clients.map(c => `<option value="${esc(c)}" ${c === SB.client ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
    <label class="lbl">Project <select id="sbPj" ${SB.client === "__all" ? "disabled" : ""}><option value="__all">All projects</option>${projs.map(r => `<option value="${esc(projKey(r))}" ${projKey(r) === SB.project ? "selected" : ""}>${esc((r.engagement || "(no name)").slice(0, 60))}</option>`).join("")}</select></label></div>
+   <div class="chips" style="margin:6px 0"><div><span class="chl">Client</span><button class="chip ${SB.client === "__all" ? "on" : ""}" data-scl="__all">All clients</button>${clients.map(c => `<button class="chip ${c === SB.client ? "on" : ""}" data-scl="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+    ${SB.client === "__all" ? "" : `<div><span class="chl">Project</span><button class="chip ${SB.project === "__all" ? "on" : ""}" data-spj="__all">All projects</button>${projs.map(r => `<button class="chip ${projKey(r) === SB.project ? "on" : ""}" data-spj="${esc(projKey(r))}">${esc((r.engagement || "(no name)").slice(0, 46))}${r.po ? " &middot; " + esc(r.po.slice(0, 14)) : ""}</button>`).join("")}</div>`}</div>
    <div class="scroll" style="max-height:380px"><table class="xl"><thead><tr><th style="text-align:left;min-width:150px">Client</th><th style="min-width:280px">Engagement</th><th>PO #</th><th>Customer type</th><th>SOB bucket</th><th>Total ($)</th></tr></thead><tbody>
    ${rows.map(r => `<tr><td class="id">${esc(r.cname)}</td><td>${esc(r.engagement)}</td><td>${esc(r.po)}</td><td>${esc(r.ctype)}</td><td>${Object.keys(r.buckets).map(b => esc(b) + (Object.keys(r.buckets).length > 1 ? " " + Math.round(r.buckets[b] / r.total * 100) + "%" : "")).join(" / ")}</td><td class="num">${usd(r.total)}</td></tr>`).join("")}
    <tr class="tot"><td>Total</td><td></td><td></td><td></td><td></td><td class="num">${usd(tot)}</td></tr></tbody></table></div></div>`;
+  document.querySelectorAll("#sobDetail .chip[data-scl]").forEach(b => b.onclick = () => { SB.client = b.dataset.scl; SB.project = "__all"; sobDetail(mode); });
+  document.querySelectorAll("#sobDetail .chip[data-spj]").forEach(b => b.onclick = () => { SB.project = b.dataset.spj; sobDetail(mode); });
   $("#sbCl").onchange = e => { SB.client = e.target.value; SB.project = "__all"; sobDetail(mode); };
   $("#sbPj").onchange = e => { SB.project = e.target.value; sobDetail(mode); };
 }

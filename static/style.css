@@ -111,3 +111,7 @@ ul.call{margin:6px 0 0;padding-left:18px;line-height:1.55}
 .sumpanel{border:1px solid var(--line);padding:10px 14px}.sumpanel h3{margin:0 0 6px;font-size:14px;color:var(--title)}
 .sumpanel .k{border-top:1px solid var(--border);padding:7px 0}.sumpanel .k:first-of-type{border-top:none}
 .legend.wrap{flex-wrap:wrap;gap:6px 14px}
+.chips{margin:0 0 10px;border:1px solid var(--line);padding:6px 10px;background:#fff}.chips>div{display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:3px 0}
+.chl{font-weight:700;color:var(--hdr2);font-size:11.5px;min-width:52px}
+.chip{border:1px solid #BFBFBF;background:#fff;color:#404040;padding:3px 9px;font-size:11.5px;cursor:pointer;border-radius:11px;font-family:inherit}
+.chip:hover{border-color:var(--title)}.chip.on{background:var(--title);color:#fff;border-color:var(--title)}
