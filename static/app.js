@@ -612,8 +612,12 @@ async function renderSob() {
     ${noData ? `<div class="empty">No Source of Business data yet. Upload the workbook that contains the "SOB PO Map" and "Client Summary" sheets.</div>` : `<div id="sobBody"></div>`}`;
   $("#sProb").onchange = e => { P.probable = e.target.checked; renderSob(); };
   $("#sPoss").onchange = e => { P.possible = e.target.checked; renderSob(); };
-  p.querySelectorAll(".pills button").forEach(b => b.onclick = () => { SB.view = b.dataset.v; SB.client = "__all"; SB.project = "__all"; renderSob(); });
+  p.querySelectorAll(".pills button").forEach(b => b.onclick = () => { SB.view = b.dataset.v; SB.client = "__all"; SB.project = "__all"; p.querySelectorAll(".pills button").forEach(x => x.classList.toggle("on", x === b)); drawSob(); });
   if (noData) return;
+  drawSob();
+}
+function drawSob() {
+  const d = SB.data;
   ({bucket: () => sobCategory(d.buckets, d.by_bucket, BCOL, "bucket"), ctype: () => sobCategory(d.types, d.by_type, TCOL, "ctype"), newcont: sobNewCont, client: sobByClient})[SB.view]();
 }
 /* stacked bars by year; cfg: {labels, series:[{name,color,values}], totalLabels} ; click a year */
@@ -640,26 +644,36 @@ function stackedYears(cfg) {
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px">${g}</svg>`;
 }
 const ylab = (y, d) => y === d.fy ? `${y} (${P.probable || P.possible ? "LE" : "Secured"})` : y === d.next_year ? `${y} (${P.probable || P.possible ? "LE" : "Secured"}, to ${MON[+S.months[S.months.length - 1].slice(5) - 1]})` : String(y);
+const dK = v => Math.abs(v) < 500 ? "-" : (v > 0 ? "+" : "") + kfmt(v);
+/* chart with a tidy legend on its right (top of stack first) */
+function sobChart(cfg, W, H) {
+  const leg = cfg.series.slice().reverse().map(s => `<li><i style="background:${s.color}"></i>${esc(s.name)}</li>`).join("");
+  return `<div class="cl"><div class="cl-c">${stackedYears({...cfg, W, H})}</div><ul class="cl-l">${leg}</ul></div>`;
+}
+/* table for the selected year only: value, share, previous year, change */
+function yearTable(head, rowsIn, d, years) {
+  const yi = years.indexOf(+SB.year), py = yi > 0 ? years[yi - 1] : null;
+  const rows = rowsIn.filter(r => r.v > 0.5 || r.p > 0.5).sort((a, b) => b.v - a.v);
+  const tv = rows.reduce((a, r) => a + r.v, 0), tp = rows.reduce((a, r) => a + r.p, 0);
+  return `<div class="scroll" style="max-height:560px"><table class="xl"><thead><tr><th style="text-align:left;min-width:150px">${head}</th><th>${esc(ylab(+SB.year, d))}</th><th>% share</th>${py ? `<th>${py}</th><th>Change</th>` : ""}</tr></thead><tbody>
+    ${rows.map(r => `<tr><td class="id">${r.color ? `<i style="display:inline-block;width:9px;height:9px;background:${r.color};margin-right:6px"></i>` : ""}${esc(r.name)}</td><td class="num">${r.v > 0.5 ? kfmt(r.v) : "-"}</td><td class="num">${r.v > 0.5 && tv ? (r.v / tv * 100).toFixed(0) + "%" : "-"}</td>${py ? `<td class="num">${r.p > 0.5 ? kfmt(r.p) : "-"}</td><td class="num">${dK(r.v - r.p)}</td>` : ""}</tr>`).join("")}
+    <tr class="tot"><td>Total ($K)</td><td class="num">${kfmt(tv)}</td><td class="num">100%</td>${py ? `<td class="num">${kfmt(tp)}</td><td class="num">${dK(tv - tp)}</td>` : ""}</tr></tbody></table></div>`;
+}
 function sobCategory(cats, byYear, COL, mode) {
-  const d = SB.data, years = d.years, body = $("#sobBody"), fy = d.fy;
+  const d = SB.data, years = d.years, body = $("#sobBody"), yr = +SB.year, yi = years.indexOf(yr), prev = yi > 0 ? years[yi - 1] : null;
   const series = cats.map(c => ({name: c, color: COL[c], values: years.map(y => (byYear[y] || {})[c] || 0)})).filter(s => s.values.some(v => v > 0.5));
   const tot = years.map((y, i) => series.reduce((a, s) => a + s.values[i], 0));
   const title = mode === "bucket" ? "Professional fees by type of engagement ($MM)" : "Professional fees by customer type ($MM)";
-  // call-outs for the latest year
   let call = "";
-  const li = years.length - 1;
   if (mode === "bucket") {
-    const prev = years[li - 1];
-    call = series.slice().sort((a, b) => b.values[li] - a.values[li]).filter(s => s.values[li] > 0).map(s => `<li><b>${esc(s.name)}</b>: ${mm(s.values[li])} (${(s.values[li] / tot[li] * 100).toFixed(0)}%)${prev ? `, ${s.values[li - 1] ? "from " + mm(s.values[li - 1]) : "new vs " + prev}` : ""}</li>`).join("");
+    call = series.slice().sort((a, b) => b.values[yi] - a.values[yi]).filter(s => s.values[yi] > 0).map(s => `<li><b>${esc(s.name)}</b>: ${mm(s.values[yi])} (${(s.values[yi] / tot[yi] * 100).toFixed(0)}%)${prev ? `, ${s.values[yi - 1] ? "from " + mm(s.values[yi - 1]) : "new vs " + prev}` : ""}</li>`).join("");
   } else {
-    call = cats.filter(t => (d.type_clients[fy] || {})[t]?.length).map(t => `<li><b>${t}</b>: ${mm((d.by_type[fy] || {})[t])} - ${d.type_clients[fy][t].slice(0, 6).map(([c, v]) => `${esc(c)} ${mm(v)}`).join(", ")}</li>`).join("");
+    call = cats.filter(t => (d.type_clients[yr] || {})[t]?.length).map(t => `<li><b>${t}</b>: ${mm((d.by_type[yr] || {})[t])} - ${d.type_clients[yr][t].slice(0, 5).map(([c, v]) => `${esc(c)} ${mm(v)}`).join(", ")}</li>`).join("");
   }
-  const mix = `<table class="xl" style="margin-top:8px"><thead><tr><th style="text-align:left">${mode === "bucket" ? "Bucket" : "Customer type"}</th>${years.map(y => `<th>${ylab(y, d)}</th>`).join("")}${years.map(y => `<th>${y} %</th>`).join("")}</tr></thead><tbody>
-    ${series.map(s => `<tr><td class="id"><i style="display:inline-block;width:9px;height:9px;background:${s.color};margin-right:6px"></i>${esc(s.name)}</td>${s.values.map(v => `<td class="num">${v > 0.5 ? kfmt(v) : "-"}</td>`).join("")}${s.values.map((v, i) => `<td class="num">${v > 0.5 && tot[i] ? (v / tot[i] * 100).toFixed(0) + "%" : "-"}</td>`).join("")}</tr>`).join("")}
-    <tr class="tot"><td>Total ($K)</td>${tot.map(v => `<td class="num">${kfmt(v)}</td>`).join("")}${tot.map(() => `<td class="num">100%</td>`).join("")}</tr></tbody></table>`;
-  body.innerHTML = `<div class="two2"><div class="chartbox"><h3>${title}</h3><div class="legend">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}<span class="note">Click a year for the engagement list</span></div>
-      ${stackedYears({labels: years.map(y => ylab(y, d)), keys: years, series})}</div>
-    <div class="chartbox"><h3>${fy} call-outs</h3><ul class="call">${call}</ul>${mix}</div></div>
+  const tbl = yearTable(mode === "bucket" ? "Bucket" : "Customer type", series.map(s => ({name: s.name, color: s.color, v: s.values[yi], p: yi > 0 ? s.values[yi - 1] : 0})), d, years);
+  body.innerHTML = `<div class="sob2"><div class="chartbox"><h3>${title}</h3><div class="note">Click a year to see its numbers on the right and its engagement list below.</div>
+      ${sobChart({labels: years.map(y => ylab(y, d)), keys: years, series}, 720, 340)}</div>
+    <div class="chartbox"><h3>${esc(ylab(yr, d))} call-outs</h3><ul class="call">${call || "<li>No data for this year</li>"}</ul>${tbl}</div></div>
     <div id="sobDetail"></div>${mode === "bucket" ? unmappedPanel(d) : unknownTypePanel(d)}`;
   wireSob(); sobDetail(mode);
 }
@@ -686,24 +700,24 @@ function sobDetail(mode) {
 /* 4d: revenue contribution by client, stacked by year */
 const CPAL = [C.red, C.grey, C.teal, C.gold, C.blue, "#196B24", "#E06666", "#A6A6A6", "#7FCCCC", "#8DB4C6", "#8FC599", "#F0D995", "#C9A0A0", "#262626"];
 function sobByClient() {
-  const d = SB.data, years = d.years, body = $("#sobBody");
+  const d = SB.data, years = d.years, body = $("#sobBody"), yi = years.indexOf(+SB.year);
   const tots = {}; years.forEach(y => Object.entries(d.by_client[y] || {}).forEach(([c, v]) => tots[c] = (tots[c] || 0) + v));
   const ranked = Object.keys(tots).sort((a, b) => tots[b] - tots[a]), top = ranked.slice(0, 13), rest = ranked.slice(13);
+  const col = {}; top.forEach((c, i) => col[c] = CPAL[i]);
   const series = top.map((c, i) => ({name: c, color: CPAL[i], values: years.map(y => (d.by_client[y] || {})[c] || 0)}));
   if (rest.length) series.push({name: "Other clients", color: "#D9D9D9", values: years.map(y => rest.reduce((a, c) => a + ((d.by_client[y] || {})[c] || 0), 0))});
-  const tot = years.map((y, i) => series.reduce((a, s) => a + s.values[i], 0)), cnt = years.map(y => Object.values(d.by_client[y] || {}).filter(v => v > 0.5).length);
-  const mix = `<div class="scroll" style="max-height:420px"><table class="xl"><thead><tr><th style="text-align:left;min-width:170px">Client</th>${years.map(y => `<th>${ylab(y, d)}</th>`).join("")}${years.map(y => `<th>${y} %</th>`).join("")}</tr></thead><tbody>
-    ${series.map(s => `<tr><td class="id"><i style="display:inline-block;width:9px;height:9px;background:${s.color};margin-right:6px"></i>${esc(s.name)}</td>${s.values.map(v => `<td class="num">${v > 0.5 ? kfmt(v) : "-"}</td>`).join("")}${s.values.map((v, i) => `<td class="num">${v > 0.5 && tot[i] ? (v / tot[i] * 100).toFixed(0) + "%" : "-"}</td>`).join("")}</tr>`).join("")}
-    <tr class="tot"><td>Total ($K)</td>${tot.map(v => `<td class="num">${kfmt(v)}</td>`).join("")}${tot.map(() => `<td class="num">100%</td>`).join("")}</tr>
-    <tr class="tot"><td>Number of clients</td>${cnt.map(v => `<td class="num">${v}</td>`).join("")}${cnt.map(() => `<td></td>`).join("")}</tr></tbody></table></div>`;
-  body.innerHTML = `<div class="chartbox"><h3>Professional fees by client ($MM)</h3><div class="legend wrap">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div><div class="note">Click a year for the engagement list. Top 13 clients over all years shown; the rest are grouped as Other clients.</div>
-      ${stackedYears({W: 1180, H: 360, labels: years.map(y => ylab(y, d)), keys: years, series})}</div>
-    <div class="chartbox" style="margin-top:12px"><h3>Client contribution by year</h3>${mix}</div><div id="sobDetail"></div>`;
+  const cur = d.by_client[+SB.year] || {}, prv = yi > 0 ? (d.by_client[years[yi - 1]] || {}) : {};
+  const names = [...new Set([...Object.keys(cur), ...Object.keys(prv)])];
+  const tbl = yearTable("Client", names.map(c => ({name: c, color: col[c] || "#D9D9D9", v: cur[c] || 0, p: prv[c] || 0})), d, years);
+  const n = Object.values(cur).filter(v => v > 0.5).length, np = Object.values(prv).filter(v => v > 0.5).length;
+  body.innerHTML = `<div class="chartbox"><h3>Professional fees by client ($MM)</h3><div class="note">Click a year to see its client contribution and engagement list below. Top 13 clients over all years are shown; the rest are grouped as Other clients.</div>
+      ${sobChart({labels: years.map(y => ylab(y, d)), keys: years, series}, 1250, 300)}</div>
+    <div class="sob2b" style="margin-top:12px"><div class="chartbox"><h3>Client contribution: ${esc(ylab(+SB.year, d))}</h3><div class="note">${n} clients${yi > 0 ? ` (${np} in ${years[yi - 1]})` : ""}. Colours match the chart; clients outside the top 13 show grey.</div>${tbl}</div><div id="sobDetail"></div></div>`;
   wireSob(); sobDetail("client");
 }
 function wireSob() {
   const p = $("#tab-sob");
-  p.querySelectorAll(".yhit").forEach(r => r.onclick = () => { SB.year = r.dataset.y; SB.client = "__all"; SB.project = "__all"; renderSob(); });
+  p.querySelectorAll(".yhit").forEach(r => r.onclick = () => { SB.year = r.dataset.y; SB.client = "__all"; SB.project = "__all"; drawSob(); });
   p.querySelectorAll(".mapbtn").forEach(b => b.onclick = async () => {
     const sel = b.parentElement.querySelector("select").value; if (!sel) return toast("Choose a value first", true);
     try {
@@ -725,18 +739,18 @@ function unknownTypePanel(d) {
    <table class="xl" style="margin-top:6px"><thead><tr><th style="text-align:left">Client</th><th>${d.fy} fees</th><th>Customer type</th></tr></thead><tbody>${d.unknown_type.map(([c, v]) => `<tr><td class="id">${esc(c)}</td><td class="num">${usd(v)}</td><td><select>${["", "Top 50", "Spec Pharma", "Emerging"].map(b => `<option>${b}</option>`).join("")}</select> <button class="btn sm mapbtn" data-kind="ct" data-client="${esc(c)}">Set</button></td></tr>`).join("")}</tbody></table></div>`;
 }
 function sobNewCont() {
-  const d = SB.data, ys = d.cy_years, R = d.retention, fy = d.fy, body = $("#sobBody");
+  const d = SB.data, ys = d.cy_years, R = d.retention, body = $("#sobBody");
   const series = [{name: "Continuing clients", color: C.grey, values: ys.map(y => R[y].cont_fees)}, {name: "New clients", color: C.red, values: ys.map(y => R[y].new_fees)}];
-  const y = +SB.year, r = R[y], pc = x => Math.round(x * 100) + "%";
-  const row = (lab, f) => `<tr><td class="id">${lab}</td>${ys.map(yy => `<td class="num">${f(R[yy])}</td>`).join("")}</tr>`;
-  body.innerHTML = `<div class="two2"><div class="chartbox"><h3>Professional fees: continuing vs new clients ($MM)</h3><div class="legend">${series.map(s => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join("")}<span class="note">Click a year to list its clients</span></div>
-     ${stackedYears({labels: ys.map(yy => ylab(yy, d)), keys: ys, series})}</div>
-    <div class="chartbox"><h3>Clients by year</h3><table class="xl" style="margin-top:6px"><thead><tr><th style="text-align:left">&nbsp;</th>${ys.map(yy => `<th>${ylab(yy, d)}</th>`).join("")}</tr></thead><tbody>
-      ${row("Continuing clients (#)", x => x.continuing.length)}${row("New clients (#)", x => x.new.length)}${row("Total clients (#)", x => x.continuing.length + x.new.length)}${row("Discontinued clients (#)", x => x.discontinued.length)}
-      ${row("Continuing share of fees", x => pc(x.cont_fees / ((x.cont_fees + x.new_fees) || 1)))}${row("New share of fees", x => pc(x.new_fees / ((x.cont_fees + x.new_fees) || 1)))}
-      ${row("Client retention rate", x => x.prior ? pc(x.retained / x.prior) + ` (${x.retained} of ${x.prior})` : "-")}</tbody></table>
+  const y = +SB.year, r = R[y], pr = R[y - 1], pc = x => Math.round(x * 100) + "%";
+  const share = (x, k) => (x[k] / ((x.cont_fees + x.new_fees) || 1));
+  const m = [["Continuing clients (#)", x => x.continuing.length], ["New clients (#)", x => x.new.length], ["Total clients (#)", x => x.continuing.length + x.new.length], ["Discontinued clients (#)", x => x.discontinued.length],
+    ["Continuing share of fees", x => pc(share(x, "cont_fees"))], ["New share of fees", x => pc(share(x, "new_fees"))], ["Client retention rate", x => x.prior ? pc(x.retained / x.prior) + ` (${x.retained} of ${x.prior})` : "-"]];
+  body.innerHTML = `<div class="sob2"><div class="chartbox"><h3>Professional fees: continuing vs new clients ($MM)</h3><div class="note">Click a year to see its numbers on the right and its client list below.</div>
+     ${sobChart({labels: ys.map(yy => ylab(yy, d)), keys: ys, series}, 720, 340)}</div>
+    <div class="chartbox"><h3>Clients: ${esc(ylab(y, d))}</h3><table class="xl" style="margin-top:6px"><thead><tr><th style="text-align:left">&nbsp;</th><th>${esc(ylab(y, d))}</th>${pr ? `<th>${y - 1}</th>` : ""}</tr></thead><tbody>
+      ${m.map(([lab, f]) => `<tr><td class="id">${lab}</td><td class="num"><b>${f(r)}</b></td>${pr ? `<td class="num">${f(pr)}</td>` : ""}</tr>`).join("")}</tbody></table>
       <div class="note" style="margin-top:8px">New = first year with fees. Continuing = billed in an earlier year. Discontinued = billed last year, not this year (Seagen after the Pfizer acquisition is not counted).</div></div></div>
-    <div class="chartbox" style="margin-top:14px"><h3>${ylab(y, d)} clients</h3><div class="three">
+    <div class="chartbox" style="margin-top:14px"><h3>${esc(ylab(y, d))} clients</h3><div class="three">
       <div><b>New (${r.new.length})</b><ul class="call">${r.new.map(c => `<li>${esc(c)}</li>`).join("") || "<li>None</li>"}</ul></div>
       <div><b>Continuing (${r.continuing.length})</b><ul class="call">${r.continuing.map(c => `<li>${esc(c)}</li>`).join("") || "<li>None</li>"}</ul></div>
       <div><b>Discontinued vs prior year (${r.discontinued.length})</b><ul class="call">${r.discontinued.map(c => `<li>${esc(c)}</li>`).join("") || "<li>None</li>"}</ul></div></div></div>`;

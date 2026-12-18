@@ -121,3 +121,10 @@ ul.call{margin:6px 0 0;padding-left:18px;line-height:1.55}
 .slcard .legend{justify-content:center;font-size:11px}.slcard .legend i{width:9px;height:9px}
 .two3{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:14px;align-items:start}@media(max-width:1000px){.two3{grid-template-columns:1fr}}
 .sl-b{list-style:none;margin:4px 6px 2px;padding:0;font-size:12px;color:#404040}.sl-b li{padding:3px 0 3px 14px;position:relative}.sl-b li:before{content:"\203A";color:#C00000;position:absolute;left:2px;font-weight:700}
+.cl{display:flex;gap:6px;align-items:center}.cl-c{flex:1;min-width:0}
+.cl-l{list-style:none;margin:0;padding:0 6px 0 0;width:165px;flex:none;font-size:11.5px;color:#404040;line-height:1.25}
+.cl-l li{display:flex;align-items:center;gap:7px;padding:3.5px 0}.cl-l i{display:inline-block;width:10px;height:10px;flex:none}
+.sob2{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px;align-items:start}
+.sob2b{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:14px;align-items:start}
+@media(max-width:1150px){.sob2,.sob2b{grid-template-columns:1fr}}
+.sob2 ul.call,.sob2b ul.call{margin-bottom:10px}.sob2b{grid-template-columns:minmax(0,4fr) minmax(0,8fr)}
