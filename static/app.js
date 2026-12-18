@@ -415,86 +415,92 @@ function drawProjTable(ser, canPlan) {
 }
 
 // ---------------------------------------------------------------- Tab 4: Project Review (table, project level)
-const RV = {onlyRange: true, q: ""};
+const RV = {onlyRange: true, q: "", mode: "range", month: null, act: true, inact: true};
 const RV_STAT = [["Secured", true], ["Probable", "probable"], ["Possible", "possible"]];
 function reviewMonthsInit() {
   const fy = fyOf();
   if (!P.from || !S.months.includes(P.from)) { P.from = S.months[0]; P.to = S.months.filter(m => m.startsWith(fy)).pop(); P.sel = null; }
+  if (!RV.month || !S.months.includes(RV.month)) RV.month = S.actuals && S.months.includes(S.actuals) ? S.actuals : S.months[0];
 }
 /* active = the project still has an expected (forecast) invoice after the actuals month; inactive = nothing expected */
 function isActiveProject(e) { return S.months.some(m => !isAct(m) && (e.months[m] || 0) > 0.5); }
+function reviewMonths() { return RV.mode === "month" ? [RV.month] : rangeMonths(); }
 function reviewData(months) {
   const q = RV.q.trim().toLowerCase(), groups = [];
   RV_STAT.forEach(([st, flag]) => {
     if (flag !== true && !P[flag]) return;
     let rows = S.engagements.filter(e => e.status === st && (P.owner === "__all" || e.owner === P.owner));
     if (q) rows = rows.filter(e => (e.client + " " + e.engagement + " " + e.po).toLowerCase().includes(q));
-    rows = rows.filter(e => {
-      const any = S.months.some(m => (e.months[m] || 0) > 0.5);
-      if (!any) return false;
-      return RV.onlyRange ? months.some(m => Math.abs(e.months[m] || 0) > 0.5) : true;
-    });
-    const sortf = (a, b) => (a.client || "").localeCompare(b.client || "") || (a.engagement || "").localeCompare(b.engagement || "");
-    groups.push({st, active: rows.filter(isActiveProject).sort(sortf), inactive: rows.filter(e => !isActiveProject(e)).sort(sortf)});
+    rows = rows.filter(e => S.months.some(m => (e.months[m] || 0) > 0.5)).filter(e => !RV.onlyRange || months.some(m => Math.abs(e.months[m] || 0) > 0.5));
+    const all = rows.map(e => ({e, active: isActiveProject(e)}));
+    const nAct = all.filter(x => x.active).length, nIn = all.length - nAct;
+    const shown = all.filter(x => x.active ? RV.act : RV.inact)
+      .sort((a, b) => (a.e.client || "").localeCompare(b.e.client || "") || (a.e.engagement || "").localeCompare(b.e.engagement || ""));
+    groups.push({st, rows: shown, nAct, nIn});
   });
   return groups;
 }
 function renderReview() {
   reviewMonthsInit();
-  const p = $("#tab-review"), fy = fyOf(), months = rangeMonths(), groups = reviewData(months);
-  const opts = sel => S.months.map(m => `<option value="${m}" ${m === sel ? "selected" : ""}>${mlab(m)}</option>`).join("");
+  const p = $("#tab-review"), fy = fyOf(), months = reviewMonths(), groups = reviewData(months);
+  const opts = (sel) => S.months.map(m => `<option value="${m}" ${m === sel ? "selected" : ""}>${mlab(m)}</option>`).join("");
   const nextM = S.months.find(m => !isAct(m));
   const sums = rows => {
     const o = {sow: 0, pf: 0, act_total: 0, act_pf: 0, m: {}}; months.forEach(m => o.m[m] = 0);
     rows.forEach(e => { o.sow += e.sow || 0; o.pf += e.pf || 0; o.act_total += e.act_total || 0; o.act_pf += e.act_pf || 0; months.forEach(m => o.m[m] += e.months[m] || 0); });
     return o;
   };
-  const NC = 8 + months.length;
-  const num = v => `<td class="num">${usd(v)}</td>`;
-  const sumRow = (label, rows, cls) => { const s = sums(rows); return `<tr class="${cls}"><td class="s1 sub-bg"></td><td class="s2 sub-bg" colspan="1">${label}</td><td></td><td></td>${num(s.sow)}${num(s.pf)}${num(s.act_total)}${num(s.act_pf)}${months.map(m => num(s.m[m])).join("")}</tr>`; };
-  const projRow = e => `<tr><td class="id s1">${esc(e.cy)}</td><td class="id s2">${esc(e.client)}</td><td>${esc(e.engagement)}</td><td>${esc(e.po)}</td>${num(e.sow)}${num(e.pf)}${num(e.act_total)}${num(e.act_pf)}${months.map(m => `<td class="num ${isAct(m) ? "" : "fm"}">${usd(e.months[m])}</td>`).join("")}</tr>`;
+  const NC = 9 + months.length, num = v => `<td class="num">${usd(v)}</td>`;
+  const totRow = (label, rows) => { const s = sums(rows); return `<tr class="tot"><td class="s1 sub-bg"></td><td class="s2 sub-bg">${label}</td><td></td><td></td><td></td>${num(s.sow)}${num(s.pf)}${num(s.act_total)}${num(s.act_pf)}${months.map(m => num(s.m[m])).join("")}</tr>`; };
+  const projRow = ({e, active}) => `<tr><td class="id s1">${esc(e.cy)}</td><td class="id s2">${esc(e.client)}</td><td>${esc(e.engagement)}</td><td>${esc(e.po)}</td><td class="${active ? "tag-act" : "tag-in"}">${active ? "Active" : "Inactive"}</td>${num(e.sow)}${num(e.pf)}${num(e.act_total)}${num(e.act_pf)}${months.map(m => `<td class="num ${isAct(m) ? "" : "fm"}">${usd(e.months[m])}</td>`).join("")}</tr>`;
   let body = "", all = [];
   const counts = [];
   groups.forEach(g => {
-    const rows = [...g.active, ...g.inactive]; all = all.concat(rows);
-    counts.push(`<b>${g.st}</b>: ${g.active.length} active, ${g.inactive.length} inactive`);
-    body += `<tr class="stband st-${g.st}"><td colspan="${NC}"><b>${g.st}</b> &nbsp; ${rows.length} projects</td></tr>`;
-    [["Active", g.active, `expected invoice after ${mlab(S.actuals)}`], ["Inactive", g.inactive, `no invoice expected after ${mlab(S.actuals)}`]].forEach(([lab, list, hint]) => {
-      body += `<tr class="subband"><td colspan="${NC}"><b>${g.st} - ${lab}</b> (${list.length}) <span class="note">${hint}</span></td></tr>`;
-      body += list.map(projRow).join("") || `<tr><td colspan="${NC}" class="note" style="padding:4px 10px">No projects</td></tr>`;
-      if (list.length) body += sumRow(`${lab} total`, list, "sub");
-    });
-    body += sumRow(`${g.st} total`, rows, "tot");
+    const rows = g.rows.map(x => x.e); all = all.concat(rows);
+    counts.push(`<b>${g.st}</b>: ${g.nAct} active, ${g.nIn} inactive`);
+    body += `<tr class="stband st-${g.st}"><td colspan="${NC}"><b>${g.st}</b> &nbsp; ${rows.length} projects shown</td></tr>`;
+    body += g.rows.map(projRow).join("") || `<tr><td colspan="${NC}" class="note" style="padding:4px 10px">No projects</td></tr>`;
+    if (rows.length) body += totRow(`${g.st} total`, rows);
   });
-  body += sumRow("Grand total", all, "tot");
+  body += totRow("Grand total", all);
+  const single = RV.mode === "month";
   p.innerHTML = `<div class="bar"><h2>Project Review</h2><span class="sp"></span><span class="note">One row per project. Actuals through ${mlab(S.actuals)}; shaded months are forecast. On-Hold, Lost and For 2027 projects are not shown.</span></div>
   <div class="ctl">
     <div><b>Include in forecast</b><label><input type="checkbox" checked disabled> Secured</label>
       <label><input type="checkbox" id="rProb" ${P.probable ? "checked" : ""}> Probable</label><label><input type="checkbox" id="rPoss" ${P.possible ? "checked" : ""}> Possible</label></div>
-    <div><b>Date range</b> <select id="rFrom">${opts(P.from)}</select> to <select id="rTo">${opts(P.to)}</select>
-      <button class="btn sm" id="rFy">CY${fy}</button><button class="btn sm" id="rAll">All months</button></div>
+    <div><b>Show</b><label><input type="checkbox" id="rAct" ${RV.act ? "checked" : ""}> Active</label><label><input type="checkbox" id="rIn" ${RV.inact ? "checked" : ""}> Inactive</label></div>
+    <div><b>View</b><label><input type="radio" name="rMode" value="range" ${single ? "" : "checked"}> Date range</label><label><input type="radio" name="rMode" value="month" ${single ? "checked" : ""}> Single month</label>
+      ${single ? `<button class="btn sm" id="rPrev">&lsaquo;</button><select id="rMonth">${opts(RV.month)}</select><button class="btn sm" id="rNext">&rsaquo;</button>`
+               : `<select id="rFrom">${opts(P.from)}</select> to <select id="rTo">${opts(P.to)}</select><button class="btn sm" id="rFy">CY${fy}</button><button class="btn sm" id="rAll">All months</button>`}</div>
     <div><b>Stakeholder</b> <select id="rOwn"><option value="__all">All</option>${S.owners.map(o => `<option value="${esc(o)}" ${o === P.owner ? "selected" : ""}>${esc(ownerLabel(o))}</option>`).join("")}</select></div>
     <div><input id="rQ" placeholder="Search client, project, PO..." value="${esc(RV.q)}" style="padding:4px 6px;border:1px solid var(--line);width:200px">
-      <label><input type="checkbox" id="rOnly" ${RV.onlyRange ? "checked" : ""}> Only projects with amounts in the range</label>
+      <label><input type="checkbox" id="rOnly" ${RV.onlyRange ? "checked" : ""}> Only projects with amounts in ${single ? "the month" : "the range"}</label>
       <button class="btn sm" id="rCsv">Download CSV</button></div>
   </div>
   <div class="note" style="margin-bottom:8px">${counts.join(" &nbsp;|&nbsp; ")} &nbsp;|&nbsp; <b>Active</b> = has an expected invoice in ${nextM ? mlab(nextM) : "a later month"} or later. <b>Inactive</b> = nothing expected after ${mlab(S.actuals)}.</div>
-  <div class="scroll"><table class="xl review"><thead><tr><th class="s1" style="min-width:46px">CY</th><th class="s2" style="min-width:150px">Client</th><th style="min-width:260px">Project</th><th style="min-width:110px">PO #</th><th>SOW ($)</th><th>PF ($)</th><th>Total Actual ($)</th><th>YTD Invoiced PF ($)</th>
+  <div class="scroll"><table class="xl review"><thead><tr><th class="s1" style="min-width:46px">CY</th><th class="s2" style="min-width:150px">Client</th><th style="min-width:260px">Project</th><th style="min-width:110px">PO #</th><th style="min-width:64px">Active / Inactive</th><th>SOW ($)</th><th>PF ($)</th><th>Total Actual ($)</th><th>YTD Invoiced PF ($)</th>
    ${months.map(m => `<th class="${m.startsWith(fy) ? "" : "m27"}" style="min-width:70px">${mlab(m)}<br><span style="font-weight:400;font-size:9px">${isAct(m) ? "Actual" : "Forecast"}</span></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
   $("#rProb").onchange = e => { P.probable = e.target.checked; renderReview(); };
   $("#rPoss").onchange = e => { P.possible = e.target.checked; renderReview(); };
-  $("#rFrom").onchange = e => { P.from = e.target.value; renderReview(); };
-  $("#rTo").onchange = e => { P.to = e.target.value; renderReview(); };
-  $("#rFy").onclick = () => { const f = S.months.filter(m => m.startsWith(fy)); P.from = f[0]; P.to = f[f.length - 1]; renderReview(); };
-  $("#rAll").onclick = () => { P.from = S.months[0]; P.to = S.months[S.months.length - 1]; renderReview(); };
+  $("#rAct").onchange = e => { RV.act = e.target.checked; renderReview(); };
+  $("#rIn").onchange = e => { RV.inact = e.target.checked; renderReview(); };
+  p.querySelectorAll('input[name="rMode"]').forEach(r => r.onchange = e => { RV.mode = e.target.value; renderReview(); });
+  if (single) {
+    $("#rMonth").onchange = e => { RV.month = e.target.value; renderReview(); };
+    const step = d => { const i = S.months.indexOf(RV.month) + d; if (i >= 0 && i < S.months.length) { RV.month = S.months[i]; renderReview(); } };
+    $("#rPrev").onclick = () => step(-1); $("#rNext").onclick = () => step(1);
+  } else {
+    $("#rFrom").onchange = e => { P.from = e.target.value; renderReview(); };
+    $("#rTo").onchange = e => { P.to = e.target.value; renderReview(); };
+    $("#rFy").onclick = () => { const f = S.months.filter(m => m.startsWith(fy)); P.from = f[0]; P.to = f[f.length - 1]; renderReview(); };
+    $("#rAll").onclick = () => { P.from = S.months[0]; P.to = S.months[S.months.length - 1]; renderReview(); };
+  }
   $("#rOwn").onchange = e => { P.owner = e.target.value; renderReview(); };
   $("#rOnly").onchange = e => { RV.onlyRange = e.target.checked; renderReview(); };
   let t; $("#rQ").oninput = e => { clearTimeout(t); t = setTimeout(() => { RV.q = e.target.value; renderReview(); const s = $("#rQ"); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }, 350); };
   $("#rCsv").onclick = () => {
-    const head = ["Status", "Active / Inactive", "CY", "Client", "Project", "PO #", "SOW", "PF", "Total Actual", "YTD Invoiced PF", ...months.map(mlab)];
-    const lines = [head];
-    groups.forEach(g => [["Active", g.active], ["Inactive", g.inactive]].forEach(([lab, list]) => list.forEach(e =>
-      lines.push([g.st, lab, e.cy, e.client, e.engagement, e.po, Math.round(e.sow || 0), Math.round(e.pf || 0), Math.round(e.act_total || 0), Math.round(e.act_pf || 0), ...months.map(m => Math.round(e.months[m] || 0))]))));
+    const lines = [["Status", "Active / Inactive", "CY", "Client", "Project", "PO #", "SOW", "PF", "Total Actual", "YTD Invoiced PF", ...months.map(mlab)]];
+    groups.forEach(g => g.rows.forEach(({e, active}) => lines.push([g.st, active ? "Active" : "Inactive", e.cy, e.client, e.engagement, e.po, Math.round(e.sow || 0), Math.round(e.pf || 0), Math.round(e.act_total || 0), Math.round(e.act_pf || 0), ...months.map(m => Math.round(e.months[m] || 0))])));
     const csv = lines.map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], {type: "text/csv"})); a.download = "Project Review.csv"; a.click();
   };

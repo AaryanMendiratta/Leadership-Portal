@@ -101,3 +101,5 @@ ul.call{margin:6px 0 0;padding-left:18px;line-height:1.55}
 .review tr.subband td{background:var(--grey);padding:2px 8px;position:static}
 .review td.sub-bg{background:var(--mid)}
 .review tr.sub td{background:var(--mid)}
+.review td.tag-act{color:#196B24;font-weight:700;text-align:center}.review td.tag-in{color:#7F7F7F;text-align:center}
+.ctl input[type=radio]{margin-right:3px}
