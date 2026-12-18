@@ -23,7 +23,7 @@ async function api(url, opts) {
 const send = (m, url, body) => api(url, {method: m, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
 const ownerLabel = o => S.owner_names[o] ? `${o} - ${S.owner_names[o]}` : o;
 
-async function load() { S = await api("/api/state"); }
+async function load() { S = await api("/api/state"); buildIdx(); }
 
 // ---------------------------------------------------------------- shell
 function setActualsSelect() {
@@ -155,7 +155,7 @@ async function onInputChange(e) {
   try {
     await send("PUT", "/api/engagements/" + id, patch);
     if (i.dataset.m) en.months[i.dataset.m] = v; else en[i.dataset.k] = v;
-    const fresh = await api("/api/state"); S = fresh;
+    const fresh = await api("/api/state"); S = fresh; buildIdx();
     refreshBlockCells(tr.closest(".block"));
     if (i.dataset.k === "status") i.closest("td").className = "id st-" + String(v).replace(/ /g, "");
     toast("Saved");
@@ -245,17 +245,27 @@ function invRow(r) {
   return `<tr data-id="${r.id}">${cells}<td><button class="x" data-id="${r.id}" title="Delete invoice">&times;</button></td></tr>`;
 }
 
-// ---------------------------------------------------------------- Tab 3: Monthly Projections
-const P = {probable: false, possible: false, from: null, to: null, owner: "__all", plan: true, py: false, sel: null, by: "client"};
+// ---------------------------------------------------------------- Tab: Monthly Projections
+const P = {probable: false, possible: false, from: null, to: null, client: "__all", project: "__all", fees: "pf", plan: true, py: false, sel: null, by: "client"};
 const PCOL = {actual: C.grey, secured: C.red, probable: C.teal, possible: C.gold};
 const kfmt = v => { v = Math.round((v || 0) / 1000); return v === 0 ? "-" : (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("en-US") + "K"; };
 const mm = v => "$" + ((v || 0) / 1e6).toFixed(2) + "M";
 const mlab = m => MON[+m.slice(5) - 1] + "-" + m.slice(2, 4);
 const isAct = m => !!S.actuals && m <= S.actuals;
+const allMonths = () => [...(S.hist_months || []), ...S.months];
+const allRows = () => [...(S.history || []), ...S.engagements];
+const feeNote = () => P.fees === "total" ? "Total fees = professional fees + T&E / pass-through invoices (forecast months are professional fees only)" : "Professional fees only";
 
-/* amount of one engagement in one month, split into actual / secured / probable / possible under the current toggles */
+/* indexes used by the breakup tables: expenses and invoices by PO and month */
+function buildIdx() {
+  S.expIdx = {}; S.invIdx = {}; S.expAll = {};
+  (S.exp_lite || []).forEach(x => { (S.expIdx[x.po] = S.expIdx[x.po] || {})[x.ym] = (S.expIdx[x.po][x.ym] || 0) + x.a; S.expAll[x.po] = (S.expAll[x.po] || 0) + x.a; });
+  (S.inv_lite || []).forEach(x => { (S.invIdx[x.po] = S.invIdx[x.po] || {})[x.ym] = [...((S.invIdx[x.po] || {})[x.ym] || []), x]; });
+}
+/* amount of one project in one month, split into actual / secured / probable / possible under the current toggles */
 function cell(e, m) {
-  const v = e.months[m] || 0, o = {actual: 0, secured: 0, probable: 0, possible: 0};
+  let v = e.months[m] || 0; const o = {actual: 0, secured: 0, probable: 0, possible: 0};
+  if (isAct(m) && P.fees === "total") v += (S.expIdx[e.po] || {})[m] || 0;
   if (!v) return o;
   if (isAct(m)) o.actual = v;
   else if (e.status === "Secured") o.secured = v;
@@ -263,9 +273,12 @@ function cell(e, m) {
   else if (e.status === "Possible" && P.possible) o.possible = v;
   return o;
 }
-function projRows() { return S.engagements.filter(e => P.owner === "__all" || e.owner === P.owner); }
-function projSeries(months) {
-  const rows = projRows();
+const cellTot = (e, m) => { const c = cell(e, m); return c.actual + c.secured + c.probable + c.possible; };
+function projRows() { return allRows().filter(e => (P.client === "__all" || e.cname === P.client) && (P.project === "__all" || String(e.id) === P.project)); }
+const clientList = () => [...new Set(allRows().map(e => e.cname))].sort((a, b) => a.localeCompare(b));
+const projectsOf = c => allRows().filter(e => e.cname === c).sort((a, b) => (a.engagement || "").localeCompare(b.engagement || ""));
+function projSeries(months, rows) {
+  rows = rows || projRows();
   return months.map(m => {
     const t = {m, actual: 0, secured: 0, probable: 0, possible: 0};
     rows.forEach(e => { const c = cell(e, m); t.actual += c.actual; t.secured += c.secured; t.probable += c.probable; t.possible += c.possible; });
@@ -274,240 +287,265 @@ function projSeries(months) {
   });
 }
 function rangeMonths() {
-  let a = S.months.indexOf(P.from), b = S.months.indexOf(P.to);
-  if (a > b) [a, b] = [b, a];
-  return S.months.slice(a, b + 1);
+  const am = allMonths(); let a = am.indexOf(P.from), b = am.indexOf(P.to);
+  if (a < 0) a = 0; if (b < 0) b = am.length - 1; if (a > b) [a, b] = [b, a];
+  return am.slice(a, b + 1);
 }
+function initRange() {
+  const am = allMonths(), fy = fyOf();
+  if (!P.from || !am.includes(P.from) || !P.to || !am.includes(P.to)) { const f = S.months.filter(m => m.startsWith(fy)); P.from = f[0]; P.to = f[f.length - 1]; P.sel = null; }
+}
+/* shared control widgets (used by Monthly Projections and Project Review) */
+function yearBtns() {
+  const fy = +fyOf(), ny = S.months.filter(m => m.startsWith(String(fy + 1))), hy = (S.hist_months || []).length;
+  return `${hy ? `<button class="btn sm" data-yr="${fy - 1}">CY${fy - 1}</button>` : ""}<button class="btn sm" data-yr="${fy}">CY${fy}</button>${ny.length ? `<button class="btn sm" data-yr="${fy + 1}">CY${fy + 1} (to ${mlab(ny[ny.length - 1])})</button>` : ""}`;
+}
+function wireYearBtns(root, rerender) {
+  root.querySelectorAll("[data-yr]").forEach(b => b.onclick = () => {
+    const ms = allMonths().filter(m => m.startsWith(b.dataset.yr)); if (!ms.length) return;
+    P.from = ms[0]; P.to = ms[ms.length - 1]; P.sel = null; rerender();
+  });
+}
+function filterControls(pre) {
+  const opts = sel => allMonths().map(m => `<option value="${m}" ${m === sel ? "selected" : ""}>${mlab(m)}</option>`).join("");
+  const cl = clientList(), pj = P.client === "__all" ? [] : projectsOf(P.client);
+  return {
+    include: `<div><b>Include in forecast</b><label><input type="checkbox" checked disabled> Secured</label>
+      <label><input type="checkbox" id="${pre}Prob" ${P.probable ? "checked" : ""}> Probable</label><label><input type="checkbox" id="${pre}Poss" ${P.possible ? "checked" : ""}> Possible</label></div>`,
+    fees: `<div title="${esc(feeNote())}"><b>Fees</b><label><input type="radio" name="${pre}Fees" value="pf" ${P.fees === "pf" ? "checked" : ""}> Professional fees</label><label><input type="radio" name="${pre}Fees" value="total" ${P.fees === "total" ? "checked" : ""}> Total fees</label></div>`,
+    range: `<div><b>Date range</b> <select id="${pre}From">${opts(P.from)}</select> to <select id="${pre}To">${opts(P.to)}</select>${yearBtns()}</div>`,
+    client: `<div><b>Client</b> <select id="${pre}Cl"><option value="__all">All clients</option>${cl.map(c => `<option value="${esc(c)}" ${c === P.client ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+      <select id="${pre}Pj" ${P.client === "__all" ? "disabled" : ""}><option value="__all">All projects</option>${pj.map(e => `<option value="${esc(e.id)}" ${String(e.id) === P.project ? "selected" : ""}>${esc((e.engagement || "(no name)").slice(0, 60))}${e.po ? " (" + esc(e.po.slice(0, 14)) + ")" : ""}</option>`).join("")}</select></div>`,
+  };
+}
+function wireFilters(pre, rerender) {
+  $("#" + pre + "Prob").onchange = e => { P.probable = e.target.checked; rerender(); };
+  $("#" + pre + "Poss").onchange = e => { P.possible = e.target.checked; rerender(); };
+  document.querySelectorAll(`input[name=${pre}Fees]`).forEach(r => r.onchange = e => { P.fees = e.target.value; rerender(); });
+  $("#" + pre + "From").onchange = e => { P.from = e.target.value; rerender(); };
+  $("#" + pre + "To").onchange = e => { P.to = e.target.value; rerender(); };
+  $("#" + pre + "Cl").onchange = e => { P.client = e.target.value; P.project = "__all"; rerender(); };
+  $("#" + pre + "Pj").onchange = e => { P.project = e.target.value; rerender(); };
+}
+
 function renderProj() {
-  const p = $("#tab-proj"), fy = fyOf();
-  if (!P.from || !S.months.includes(P.from)) { P.from = S.months[0]; P.to = S.months.filter(m => m.startsWith(fy)).pop(); P.sel = null; }
+  const p = $("#tab-proj"), fy = fyOf(), fyN = +fy;
+  initRange();
   const months = rangeMonths();
   if (!P.sel || !months.includes(P.sel)) P.sel = months.find(m => !isAct(m)) || months[months.length - 1];
-  const ser = projSeries(months), hasPlan = Object.keys(S.plan || {}).length > 0, allOwners = P.owner === "__all";
+  const rows = projRows(), ser = projSeries(months, rows), allClients = P.client === "__all";
+  const hasPlan = Object.keys(S.plan || {}).length > 0, canPlan = hasPlan && allClients && P.project === "__all";
   const sumK = k => ser.reduce((a, x) => a + x[k], 0);
-  // full-year (CY) numbers do not depend on the date range
-  const fyMonths = S.months.filter(m => m.startsWith(fy)), fser = projSeries(fyMonths);
-  const fyAct = fser.reduce((a, x) => a + x.actual, 0), fyTot = fser.reduce((a, x) => a + x.total, 0);
-  const planTot = fyMonths.reduce((a, m) => a + (S.plan[m] || 0), 0);
-  const ytdMonths = fyMonths.filter(isAct);
-  const pyYtd = ytdMonths.reduce((a, m) => a + (S.prior_year[(fy - 1) + m.slice(4)] || 0), 0), ytd = fyAct;
+  const fyMonths = S.months.filter(m => m.startsWith(fy)), fser = projSeries(fyMonths, rows);
+  const ytdMonths = fyMonths.filter(isAct), lastAct = ytdMonths[ytdMonths.length - 1] || S.actuals;
+  const ytd = fser.filter(x => isAct(x.m)).reduce((a, x) => a + x.actual, 0);
+  const savedFees = P.fees; P.fees = "pf";                       // year-on-year and plan comparisons are always professional fees (2025 T&E is not in the workbook)
+  const ytdPF = projSeries(ytdMonths, rows).reduce((a, x) => a + x.actual, 0);
+  const pyMonths = ytdMonths.map(m => (fyN - 1) + m.slice(4)), pyYtd = projSeries(pyMonths, rows).reduce((a, x) => a + x.actual, 0);
+  P.fees = savedFees;
+  const planYtd = ytdMonths.reduce((a, m) => a + (S.plan[m] || 0), 0), planFy = fyMonths.reduce((a, m) => a + (S.plan[m] || 0), 0);
+  const le = fser.reduce((a, x) => a + x.total, 0), fcst = le - ytd;
   const inc = ["Secured", P.probable && "Probable", P.possible && "Possible"].filter(Boolean).join(" + ");
-  const opts = sel => S.months.map(m => `<option value="${m}" ${m === sel ? "selected" : ""}>${mlab(m)}</option>`).join("");
-  const kpi = (h, v, sub) => `<td><div class="kh">${h}</div><div class="kv">${v}</div><div class="ks">${sub || "&nbsp;"}</div></td>`;
-  const canPlan = hasPlan && allOwners;
-  p.innerHTML = `<div class="bar"><h2>Monthly Projections: Actuals and Forecast</h2><span class="sp"></span><span class="note">Actuals through ${mlab(S.actuals)} come from Invoice Data. Months after that are the forecast.</span></div>
-  <div class="ctl">
-    <div><b>Include in forecast</b>
-      <label><input type="checkbox" checked disabled> Secured</label>
-      <label><input type="checkbox" id="pProb" ${P.probable ? "checked" : ""}> Probable</label>
-      <label><input type="checkbox" id="pPoss" ${P.possible ? "checked" : ""}> Possible</label></div>
-    <div><b>Date range</b> <select id="pFrom">${opts(P.from)}</select> to <select id="pTo">${opts(P.to)}</select>
-      <button class="btn sm" id="pFy">CY${fy}</button><button class="btn sm" id="pAll">All months</button></div>
-    <div><b>Stakeholder</b> <select id="pOwn"><option value="__all">All</option>${S.owners.map(o => `<option value="${esc(o)}" ${o === P.owner ? "selected" : ""}>${esc(ownerLabel(o))}</option>`).join("")}</select></div>
-    <div><b>Overlay</b> <label><input type="checkbox" id="pPlan" ${P.plan ? "checked" : ""} ${canPlan ? "" : "disabled"}> CY${fy} Plan</label>
-      <label><input type="checkbox" id="pPy" ${P.py ? "checked" : ""}> CY${fy - 1} actuals</label></div>
-  </div>
-  <table class="kpi"><tr>
-    ${kpi("Selected range (" + mlab(months[0]) + " to " + mlab(months[months.length - 1]) + ")", mm(sumK("total")), `Actuals ${mm(sumK("actual"))} | Forecast ${mm(sumK("total") - sumK("actual"))}`)}
-    ${kpi(`CY${fy} Latest Estimate`, mm(fyTot), `Actuals + ${inc}`)}
-    ${kpi("% of CY" + fy + " Plan", canPlan && planTot ? Math.round(fyTot / planTot * 100) + "%" : "n/a", canPlan ? "Plan " + mm(planTot) : "Plan not loaded")}
-    ${kpi("Gap to Plan", canPlan ? mm(Math.max(planTot - fyTot, 0)) : "n/a", canPlan ? (fyTot >= planTot ? "LE is above plan" : "Plan minus LE") : "")}
-    ${kpi(`YTD (${mlab(S.actuals)}) vs CY${fy - 1}`, pyYtd ? (ytd / pyYtd - 1 >= 0 ? "+" : "") + Math.round((ytd / pyYtd - 1) * 1000) / 10 + "%" : "n/a", `${mm(ytd)} vs ${mm(pyYtd)}`)}
-  </tr></table>
-  <div class="chartbox"><h3>Monthly invoiced professional fees ($K)</h3>
-    <div class="legend"><span><i style="background:${PCOL.actual}"></i>Actuals</span><span><i style="background:${PCOL.secured}"></i>Secured</span>
-      ${P.probable ? `<span><i style="background:${PCOL.probable}"></i>Probable</span>` : ""}${P.possible ? `<span><i style="background:${PCOL.possible}"></i>Possible</span>` : ""}
-      ${P.plan && canPlan ? `<span><i class="ln" style="border-color:#000"></i>CY${fy} Plan</span>` : ""}${P.py ? `<span><i class="ln" style="border-color:${C.light}"></i>CY${fy - 1} actuals</span>` : ""}
-      <span class="note">Click a bar to see the breakup for that month</span></div>
-    ${projChart(ser, canPlan)}</div>
-  <div id="pDetail"></div>
-  <div class="two"><div id="pBridge"></div><div id="pTable"></div></div>`;
-  $("#pProb").onchange = e => { P.probable = e.target.checked; renderProj(); };
-  $("#pPoss").onchange = e => { P.possible = e.target.checked; renderProj(); };
-  $("#pFrom").onchange = e => { P.from = e.target.value; renderProj(); };
-  $("#pTo").onchange = e => { P.to = e.target.value; renderProj(); };
-  $("#pFy").onclick = () => { P.from = fyMonths[0]; P.to = fyMonths[fyMonths.length - 1]; renderProj(); };
-  $("#pAll").onclick = () => { P.from = S.months[0]; P.to = S.months[S.months.length - 1]; renderProj(); };
-  $("#pOwn").onchange = e => { P.owner = e.target.value; renderProj(); };
+  const fc = fyMonths.filter(m => !isAct(m)), fcLab = fc.length ? (fc.length === 1 ? mlab(fc[0]) : mlab(fc[0]) + " to " + mlab(fc[fc.length - 1])) : "none";
+  const ytdLab = ytdMonths.length ? `${MON[0]}-${MON[+lastAct.slice(5) - 1]} ${fy}` : "n/a";
+  const f = filterControls("p");
+  const kpi = (h, v, lines) => `<div class="k"><div class="kh">${h}</div><div class="kv">${v}</div>${lines.map(l => `<div class="ks">${l}</div>`).join("")}</div>`;
+  const pctOf = (a, b) => b ? Math.round(a / b * 100) + "%" : "n/a";
+  const chg = (a, b) => b ? (a / b - 1 >= 0 ? "+" : "") + (Math.round((a / b - 1) * 1000) / 10) + "%" : "n/a";
+  p.innerHTML = `<div class="bar"><h2>Monthly Projections: Actuals and Forecast</h2><span class="sp"></span><span class="note">Actuals through ${mlab(S.actuals)} come from Invoice Data; later months are forecast. ${feeNote()}.</span></div>
+  <div class="ctl">${f.include}${f.fees}${f.range}${f.client}
+    <div><b>Overlay</b> <label><input type="checkbox" id="pPlan" ${P.plan ? "checked" : ""} ${canPlan ? "" : "disabled"}> CY${fy} Plan</label><label><input type="checkbox" id="pPy" ${P.py ? "checked" : ""}> CY${fyN - 1} actuals</label></div></div>
+  <div class="mpgrid">
+    <div class="chartbox"><h3>Monthly invoiced ${P.fees === "total" ? "total fees" : "professional fees"} ($K)</h3>
+      <div class="legend"><span><i style="background:${PCOL.actual}"></i>Actuals</span><span><i style="background:${PCOL.secured}"></i>Secured</span>
+        ${P.probable ? `<span><i style="background:${PCOL.probable}"></i>Probable</span>` : ""}${P.possible ? `<span><i style="background:${PCOL.possible}"></i>Possible</span>` : ""}
+        ${P.plan && canPlan ? `<span><i class="ln" style="border-color:#000"></i>CY${fy} Plan</span>` : ""}${P.py ? `<span><i class="ln" style="border-color:${C.light}"></i>CY${fyN - 1} actuals</span>` : ""}
+        <span class="note">Click a bar for the breakup</span></div>${projChart(ser, canPlan)}</div>
+    <div class="sumpanel"><h3>Summary</h3>
+      ${kpi(`Selected range`, mm(sumK("total")), [`${mlab(months[0])} to ${mlab(months[months.length - 1])}`, `Actuals ${mm(sumK("actual"))} + Forecast ${mm(sumK("total") - sumK("actual"))}`])}
+      ${kpi(`YTD ${fy} invoiced`, mm(ytd), [`${ytdLab}, actuals only`, `vs YTD ${fyN - 1}: ${chg(ytdPF, pyYtd)} (${mm(pyYtd)})${P.fees === "total" ? " - professional fees basis" : ""}`, canPlan ? `vs YTD ${fy} plan: ${pctOf(ytdPF, planYtd)} of ${mm(planYtd)}` : `YTD plan shown for all clients only`])}
+      ${kpi(`CY${fy} Latest Estimate`, mm(le), [`= YTD ${fy} ${mm(ytd)} + forecast ${mm(fcst)}`, `Forecast = ${inc}, ${fcLab}`])}
+      ${kpi(`CY${fy} LE as % of plan`, canPlan ? pctOf(le, planFy) : "n/a", [canPlan ? `CY${fy} Latest Estimate ${mm(le)} / full-year plan ${mm(planFy)}` : `Plan shown for all clients only`])}
+    </div></div>
+  <div id="pDetail"></div><div id="pOutlook"></div>`;
+  wireFilters("p", renderProj);
   $("#pPlan").onchange = e => { P.plan = e.target.checked; renderProj(); };
   $("#pPy").onchange = e => { P.py = e.target.checked; renderProj(); };
+  wireYearBtns(p, renderProj);
   p.querySelectorAll(".hit").forEach(r => r.onclick = () => { P.sel = r.dataset.m; renderProj(); });
-  drawDetail(); drawBridge(fser, planTot, canPlan); drawProjTable(ser, canPlan);
+  drawDetail(rows); drawOutlook(rows, canPlan);
 }
 function projChart(ser, canPlan) {
-  const fy = fyOf(), n = ser.length, W = Math.max(900, n * 56 + 100), H = 380, ml = 62, mr = 16, mt = 26, mb = 44, pw = W - ml - mr, ph = H - mt - mb;
+  const fy = fyOf(), n = ser.length, W = Math.max(980, n * 36 + 70), H = 250, ml = 50, mr = 10, mt = 20, mb = 38, pw = W - ml - mr, ph = H - mt - mb;
   const planV = m => canPlan && P.plan ? (S.plan[m] || null) : null, pyV = m => P.py ? (S.prior_year[(fy - 1) + m.slice(4)] || null) : null;
   const max = Math.max(1, ...ser.map(x => x.total), ...ser.map(x => planV(x.m) || 0), ...ser.map(x => pyV(x.m) || 0));
-  const step = niceStep(max / 5), top = Math.ceil(max / step) * step, band = pw / n, bw = Math.min(46, band * 0.66);
-  const y = v => mt + ph - ph * v / top;
+  const step = niceStep(max / 4), top = Math.ceil(max / step) * step, band = pw / n, bw = Math.min(40, band * 0.66), y = v => mt + ph - ph * v / top;
   let g = "";
-  for (let t = 0; t <= top + 1e-6; t += step) g += `<line x1="${ml}" x2="${ml + pw}" y1="${y(t)}" y2="${y(t)}" stroke="#D9D9D9"/><text x="${ml - 8}" y="${y(t) + 4}" font-size="11" fill="#595959" text-anchor="end">${Math.round(t / 1000).toLocaleString()}</text>`;
-  const lineTo = f => { const pts = ser.map((x, i) => [ml + band * i + band / 2, f(x.m)]).filter(q => q[1] != null); return pts.length ? pts : null; };
-  ser.forEach((x, i) => {
-    const cx = ml + band * i + band / 2, sel = x.m === P.sel;
-    if (sel) g += `<rect x="${cx - band / 2 + 2}" y="${mt - 8}" width="${band - 4}" height="${ph + 8}" fill="#F2F2F2"/>`;
-  });
+  for (let t = 0; t <= top + 1e-6; t += step) g += `<line x1="${ml}" x2="${ml + pw}" y1="${y(t)}" y2="${y(t)}" stroke="#E5E5E5"/><text x="${ml - 6}" y="${y(t) + 4}" font-size="10" fill="#595959" text-anchor="end">${Math.round(t / 1000).toLocaleString()}</text>`;
+  ser.forEach((x, i) => { if (x.m === P.sel) g += `<rect x="${ml + band * i + 2}" y="${mt - 8}" width="${band - 4}" height="${ph + 8}" fill="#F2F2F2"/>`; });
+  const rot = band < 44;
   ser.forEach((x, i) => {
     const cx = ml + band * i + band / 2; let acc = 0;
-    ["actual", "secured", "probable", "possible"].forEach(k => {
-      const v = x[k]; if (!v) return;
-      const h = ph * v / top;
-      g += `<rect x="${cx - bw / 2}" y="${y(acc + v)}" width="${bw}" height="${h}" fill="${PCOL[k]}"><title>${mlab(x.m)} ${k}: ${usd(v)}</title></rect>`;
-      acc += v;
-    });
-    g += `<text x="${cx}" y="${y(x.total) - 5}" font-size="10.5" text-anchor="middle" fill="#000">${x.total ? Math.round(x.total / 1000).toLocaleString() : ""}</text>`;
-    g += `<text x="${cx}" y="${mt + ph + 17}" font-size="11" text-anchor="middle" fill="${x.m === P.sel ? C.red : "#595959"}" font-weight="${x.m === P.sel ? 700 : 400}">${mlab(x.m)}</text>`;
-    g += `<text x="${cx}" y="${mt + ph + 31}" font-size="9" text-anchor="middle" fill="#7F7F7F">${isAct(x.m) ? "Actual" : "Forecast"}</text>`;
-    g += `<rect class="hit" data-m="${x.m}" x="${cx - band / 2}" y="${mt - 8}" width="${band}" height="${ph + 50}" fill="transparent" style="cursor:pointer"><title>${mlab(x.m)} total: ${usd(x.total)}</title></rect>`;
+    ["actual", "secured", "probable", "possible"].forEach(k => { const v = x[k]; if (!v) return; g += `<rect x="${cx - bw / 2}" y="${y(acc + v)}" width="${bw}" height="${ph * v / top}" fill="${PCOL[k]}"><title>${mlab(x.m)} ${k}: ${usd(v)}</title></rect>`; acc += v; });
+    if (x.total) g += `<text x="${cx}" y="${y(x.total) - 4}" font-size="9.5" text-anchor="middle">${Math.round(x.total / 1000).toLocaleString()}</text>`;
+    g += `<text x="${cx}" y="${mt + ph + 14}" font-size="10" text-anchor="${rot ? "end" : "middle"}" ${rot ? `transform="rotate(-40 ${cx} ${mt + ph + 14})"` : ""} fill="${x.m === P.sel ? C.red : "#595959"}" font-weight="${x.m === P.sel ? 700 : 400}">${mlab(x.m)}</text>`;
+    g += `<rect class="hit" data-m="${x.m}" x="${cx - band / 2}" y="${mt - 8}" width="${band}" height="${ph + 40}" fill="transparent" style="cursor:pointer"><title>${mlab(x.m)} total: ${usd(x.total)}</title></rect>`;
   });
-  const drawLine = (pts, col, dash) => { if (pts) g += `<polyline fill="none" stroke="${col}" stroke-width="2" ${dash ? 'stroke-dasharray="5 3"' : ""} points="${pts.map(q => q[0] + "," + y(q[1])).join(" ")}"/>` + pts.map(q => `<circle cx="${q[0]}" cy="${y(q[1])}" r="2.5" fill="${col}"/>`).join(""); };
-  drawLine(lineTo(planV), "#000", true); drawLine(lineTo(pyV), C.light, false);
+  const line = (f, col, dash) => { const pts = ser.map((x, i) => [ml + band * i + band / 2, f(x.m)]).filter(q => q[1] != null); if (pts.length) g += `<polyline fill="none" stroke="${col}" stroke-width="1.8" ${dash ? 'stroke-dasharray="5 3"' : ""} points="${pts.map(q => q[0] + "," + y(q[1])).join(" ")}"/>` + pts.map(q => `<circle cx="${q[0]}" cy="${y(q[1])}" r="2.2" fill="${col}"/>`).join(""); };
+  line(planV, "#000", true); line(pyV, C.light, false);
   g += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/>`;
   return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" width="${W}" style="max-width:none;min-width:100%" role="img" aria-label="Monthly projections">${g}</svg></div>`;
 }
-/* month breakup: by client / project / stakeholder / project type / status */
-const BY = {client: "Client", project: "Project", owner: "Stakeholder", ptype: "Project type", status: "Status"};
-function drawDetail() {
-  const m = P.sel, rows = projRows(), box = $("#pDetail"), act = isAct(m);
-  const keyOf = e => P.by === "client" ? e.client : P.by === "project" ? (e.engagement || "(no name)") : P.by === "owner" ? ownerLabel(e.owner) : P.by === "ptype" ? (e.project_type || "(blank)") : e.status;
-  const g = {};
+/* breakup of the selected month: by client / project / invoice / status */
+const BY = {client: "Client", project: "Project", invoice: "Invoice", status: "Status"};
+function invoicesOf(rows, m) {
+  const out = [];
   rows.forEach(e => {
-    const c = cell(e, m), t = c.actual + c.secured + c.probable + c.possible; if (!t) return;
-    const k = keyOf(e) + (P.by === "project" ? "\u0001" + e.client + "\u0001" + e.po : "");
-    const o = g[k] || (g[k] = {name: keyOf(e), client: e.client, po: e.po, actual: 0, secured: 0, probable: 0, possible: 0, total: 0});
-    o.actual += c.actual; o.secured += c.secured; o.probable += c.probable; o.possible += c.possible; o.total += t;
+    ((S.invIdx[e.po] || {})[m] || []).forEach(x => out.push({...x, kind: "PF", e}));
+    if (P.fees === "total") (S.exp_lite || []).filter(x => x.po === e.po && x.ym === m).forEach(x => out.push({...x, kind: "T&E", e}));
   });
-  const list = Object.values(g).sort((a, b) => b.total - a.total), tot = list.reduce((a, x) => a + x.total, 0);
-  const cats = act ? ["actual"] : ["secured", ...(P.probable ? ["probable"] : []), ...(P.possible ? ["possible"] : [])];
-  const max = Math.max(1, ...list.map(x => x.total));
+  return out;
+}
+const invList = arr => { const ns = [...new Set(arr.map(x => x.n).filter(Boolean))]; return ns.length ? `<span title="${esc(ns.join(", "))}">${esc(ns.slice(0, 4).join(", "))}${ns.length > 4 ? ` +${ns.length - 4} more` : ""}</span>` : "-"; };
+function drawDetail(rowsIn) {
+  const m = P.sel, rows = rowsIn || projRows(), box = $("#pDetail"), act = isAct(m);
   const label = {actual: "Actual", secured: "Secured", probable: "Probable", possible: "Possible"};
-  box.innerHTML = `<div class="chartbox" style="margin-top:14px"><div class="bar" style="margin-bottom:6px"><h3 style="margin:0">Breakup for ${mlab(m)}: ${usd(tot)} ${act ? "(actual)" : "(forecast)"}</h3>
+  const cats = act ? ["actual"] : ["secured", ...(P.probable ? ["probable"] : []), ...(P.possible ? ["possible"] : [])];
+  let head = "", body = "", tot = 0, count = 0;
+  if (P.by === "invoice") {
+    const list = act ? invoicesOf(rows, m).sort((a, b) => b.a - a.a) : [];
+    tot = list.reduce((a, x) => a + x.a, 0); count = list.length;
+    head = `<th style="text-align:left">Invoice #</th><th>Date</th><th>Client</th><th style="min-width:260px">Project</th><th>PO #</th><th>Type</th><th>Amount</th><th>% of month</th>`;
+    body = list.map(x => `<tr><td class="id"><b>${esc(x.n)}</b></td><td>${esc(x.d)}</td><td>${esc(x.e.cname)}</td><td>${esc(x.e.engagement)}</td><td>${esc(x.e.po)}</td><td>${x.kind}</td><td class="num">${usd(x.a)}</td><td class="num">${tot ? (x.a / tot * 100).toFixed(1) + "%" : ""}</td></tr>`).join("")
+      || `<tr><td colspan="8" class="note" style="padding:8px">${act ? "No invoices in this month." : "Forecast month: nothing has been invoiced yet."}</td></tr>`;
+    body += list.length ? `<tr class="tot"><td>Total</td><td></td><td></td><td></td><td></td><td></td><td class="num">${usd(tot)}</td><td class="num">100%</td></tr>` : "";
+  } else {
+    const keyOf = e => P.by === "client" ? e.cname : P.by === "project" ? (e.engagement || "(no name)") + "\u0001" + e.po : e.status;
+    const g = {};
+    rows.forEach(e => {
+      const c = cell(e, m), t = c.actual + c.secured + c.probable + c.possible; if (!t) return;
+      const o = g[keyOf(e)] || (g[keyOf(e)] = {name: P.by === "project" ? (e.engagement || "(no name)") : P.by === "client" ? e.cname : e.status, client: e.cname, po: e.po, rows: [], actual: 0, secured: 0, probable: 0, possible: 0, total: 0});
+      o.rows.push(e); o.actual += c.actual; o.secured += c.secured; o.probable += c.probable; o.possible += c.possible; o.total += t;
+    });
+    const list = Object.values(g).sort((a, b) => b.total - a.total); tot = list.reduce((a, x) => a + x.total, 0); count = list.length;
+    head = `<th style="text-align:left;min-width:${P.by === "project" ? 300 : 200}px">${BY[P.by]}</th>${P.by === "project" ? "<th>Client</th><th>PO #</th>" : ""}<th style="min-width:130px">Invoice #</th>${cats.map(c => `<th>${label[c]}</th>`).join("")}<th>Total</th><th>% of month</th>`;
+    body = list.map(x => `<tr><td class="id">${esc(x.name)}</td>${P.by === "project" ? `<td>${esc(x.client)}</td><td>${esc(x.po)}</td>` : ""}<td>${act ? invList(invoicesOf(x.rows, m)) : "-"}</td>
+      ${cats.map(c => `<td class="num">${usd(x[c])}</td>`).join("")}<td class="num"><b>${usd(x.total)}</b></td><td class="num">${tot ? (x.total / tot * 100).toFixed(1) + "%" : ""}</td></tr>`).join("");
+    body += `<tr class="tot"><td>Total</td>${P.by === "project" ? "<td></td><td></td>" : ""}<td></td>${cats.map(c => `<td class="num">${usd(list.reduce((a, x) => a + x[c], 0))}</td>`).join("")}<td class="num">${usd(tot)}</td><td class="num">100%</td></tr>`;
+  }
+  box.innerHTML = `<div class="chartbox" style="margin-top:12px"><div class="bar" style="margin-bottom:6px"><h3 style="margin:0">Breakup for ${mlab(m)}: ${usd(tot)} ${act ? "(actual)" : "(forecast)"}</h3>
     <label class="lbl">View by <select id="pBy">${Object.entries(BY).map(([k, v]) => `<option value="${k}" ${k === P.by ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-    <span class="sp"></span><span class="note">${list.length} ${BY[P.by].toLowerCase()}${list.length === 1 ? "" : "s"}</span></div>
-    <div class="scroll" style="max-height:420px"><table class="xl"><thead><tr><th style="text-align:left;min-width:${P.by === "project" ? 320 : 220}px">${BY[P.by]}</th>${P.by === "project" ? "<th>Client</th><th>PO #</th>" : ""}<th style="min-width:200px">Share of month</th>${cats.map(c => `<th>${label[c]}</th>`).join("")}<th>Total</th><th>% of month</th></tr></thead><tbody>
-    ${list.map(x => `<tr><td class="id">${esc(x.name)}</td>${P.by === "project" ? `<td>${esc(x.client)}</td><td>${esc(x.po)}</td>` : ""}
-      <td><div class="mini">${cats.map(c => `<span style="width:${x[c] / max * 100}%;background:${PCOL[c]}"></span>`).join("")}</div></td>
-      ${cats.map(c => `<td class="num">${usd(x[c])}</td>`).join("")}<td class="num"><b>${usd(x.total)}</b></td><td class="num">${tot ? (x.total / tot * 100).toFixed(1) + "%" : ""}</td></tr>`).join("")}
-    <tr class="tot"><td>Total</td>${P.by === "project" ? "<td></td><td></td>" : ""}<td></td>${cats.map(c => `<td class="num">${usd(list.reduce((a, x) => a + x[c], 0))}</td>`).join("")}<td class="num">${usd(tot)}</td><td class="num">100%</td></tr>
-    </tbody></table></div></div>`;
-  $("#pBy").onchange = e => { P.by = e.target.value; drawDetail(); };
+    <span class="sp"></span><span class="note">${count} ${BY[P.by].toLowerCase()}${count === 1 ? "" : "s"}</span></div>
+    <div class="scroll" style="max-height:380px"><table class="xl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></div>`;
+  $("#pBy").onchange = e => { P.by = e.target.value; drawDetail(rows); };
 }
-/* full-year view like the deck: Plan vs Actuals + Secured + Probable + Possible + Gap */
-function drawBridge(fser, planTot, canPlan) {
-  const fy = fyOf(), k = ["actual", "secured", "probable", "possible"], v = {};
-  k.forEach(x => v[x] = fser.reduce((a, r) => a + r[x], 0));
-  const tot = k.reduce((a, x) => a + v[x], 0), gap = canPlan ? Math.max(planTot - tot, 0) : 0;
-  const max = Math.max(planTot || 0, tot + gap, 1), W = 420, H = 330, ml = 50, mt = 24, mb = 36, ph = H - mt - mb, y = x => mt + ph - ph * x / (Math.ceil(max / 1e6) * 1e6);
-  const top = Math.ceil(max / 1e6) * 1e6; let g = "";
-  for (let t = 0; t <= top; t += top / 4) g += `<line x1="${ml}" x2="${W - 10}" y1="${y(t)}" y2="${y(t)}" stroke="#D9D9D9"/><text x="${ml - 6}" y="${y(t) + 4}" font-size="10.5" text-anchor="end" fill="#595959">${(t / 1e6).toFixed(1)}</text>`;
-  const bar = (cx, parts, lab) => { let acc = 0; parts.forEach(([val, col, ttl, dash]) => { if (!val) return; const h = ph * val / top; g += `<rect x="${cx - 40}" y="${y(acc + val)}" width="80" height="${h}" fill="${dash ? "#fff" : col}" ${dash ? `stroke="${C.red}" stroke-dasharray="4 3"` : ""}><title>${ttl}: ${usd(val)}</title></rect>`; if (h > 16) g += `<text x="${cx}" y="${y(acc + val) + h / 2 + 4}" font-size="10.5" text-anchor="middle" fill="${dash ? C.red : "#fff"}">${(val / 1e6).toFixed(2)}</text>`; acc += val; }); g += `<text x="${cx}" y="${y(acc) - 5}" font-size="11" font-weight="700" text-anchor="middle">${(acc / 1e6).toFixed(2)}</text><text x="${cx}" y="${H - 14}" font-size="11" text-anchor="middle" fill="#595959">${lab}</text>`; };
-  if (canPlan) bar(ml + 90, [[planTot, C.light, "Plan"]], `CY${fy} Plan`);
-  bar(ml + (canPlan ? 230 : 120), [[v.actual, PCOL.actual, "Actuals"], [v.secured, PCOL.secured, "Secured"], [v.probable, PCOL.probable, "Probable"], [v.possible, PCOL.possible, "Possible"], [gap, "", "Gap to plan", 1]], `CY${fy} Pipeline`);
-  $("#pBridge").innerHTML = `<div class="chartbox" style="margin-top:14px"><h3>CY${fy} full year vs plan ($MM)</h3><div class="note">Actuals + selected statuses${canPlan ? "; dashed = gap to plan" : "; plan shown only for all stakeholders"}. Not affected by the date range.</div><svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px">${g}</svg></div>`;
-}
-function drawProjTable(ser, canPlan) {
-  const fy = fyOf(); let cum = 0, cumP = 0;
-  const body = ser.map(x => { cum += x.total; const pl = canPlan ? (S.plan[x.m] || 0) : 0; cumP += pl;
-    return `<tr class="${x.m === P.sel ? "selrow" : ""}"><td class="id">${mlab(x.m)}</td><td class="num">${usd(x.actual)}</td><td class="num">${usd(x.secured)}</td><td class="num">${P.probable ? usd(x.probable) : "n/i"}</td><td class="num">${P.possible ? usd(x.possible) : "n/i"}</td><td class="num"><b>${usd(x.total)}</b></td><td class="num">${usd(cum)}</td><td class="num">${canPlan && S.plan[x.m] ? usd(pl) : "-"}</td></tr>`; }).join("");
-  const T = k => ser.reduce((a, x) => a + x[k], 0);
-  $("#pTable").innerHTML = `<div class="chartbox" style="margin-top:14px"><h3>Numbers behind the chart</h3><div class="note">n/i = not included (tick the box above)</div><div class="scroll free" style="margin-top:6px"><table class="xl"><thead><tr><th style="text-align:left">Month</th><th>Actual</th><th>Secured</th><th>Probable</th><th>Possible</th><th>Total</th><th>Cumulative</th><th>Plan</th></tr></thead><tbody>${body}
-  <tr class="tot"><td>Total</td><td class="num">${usd(T("actual"))}</td><td class="num">${usd(T("secured"))}</td><td class="num">${P.probable ? usd(T("probable")) : "n/i"}</td><td class="num">${P.possible ? usd(T("possible")) : "n/i"}</td><td class="num">${usd(T("total"))}</td><td></td><td class="num">${canPlan ? usd(ser.reduce((a, x) => a + (S.plan[x.m] || 0), 0)) : "-"}</td></tr></tbody></table></div></div>`;
+/* quarterly outlook (slides 4 and 6 of the deck): quarters + full year vs plan and prior year */
+function drawOutlook(rows, canPlan) {
+  const fy = fyOf(), fyN = +fy, hasPY = (S.hist_months || []).length > 0;
+  const qm = q => S.months.filter(m => m.startsWith(fy) && Math.floor((+m.slice(5) - 1) / 3) === q);
+  const Q = [0, 1, 2, 3].map(q => { const s = projSeries(qm(q), rows), o = {q: "Q" + (q + 1), actual: 0, secured: 0, probable: 0, possible: 0};
+    s.forEach(x => { o.actual += x.actual; o.secured += x.secured; o.probable += x.probable; o.possible += x.possible; });
+    o.total = o.actual + o.secured + o.probable + o.possible;
+    o.plan = canPlan ? qm(q).reduce((a, m) => a + (S.plan[m] || 0), 0) : null;
+    o.py = hasPY ? projSeries(qm(q).map(m => (fyN - 1) + m.slice(4)), rows).reduce((a, x) => a + x.actual, 0) : null; return o; });
+  const FY = {actual: 0, secured: 0, probable: 0, possible: 0}; Q.forEach(o => ["actual", "secured", "probable", "possible"].forEach(k => FY[k] += o[k]));
+  const fyTot = FY.actual + FY.secured + FY.probable + FY.possible, planFy = canPlan ? Q.reduce((a, o) => a + o.plan, 0) : null, pyFy = hasPY ? Q.reduce((a, o) => a + o.py, 0) : null;
+  const W = 1120, H = 330, mt = 34, mb = 40, ph = H - mt - mb, k = ["actual", "secured", "probable", "possible"];
+  let g = "";
+  // left panel: quarters ($K)
+  const lx = 56, lw = 600, qmax = Math.max(1, ...Q.map(o => Math.max(o.total, o.plan || 0, o.py || 0))), qs = niceStep(qmax / 4), qt = Math.ceil(qmax / qs) * qs, qy = v => mt + ph - ph * v / qt;
+  g += `<text x="${lx}" y="16" font-size="12" font-weight="700" fill="#595959">Quarterly invoicing ($K)</text>`;
+  for (let t = 0; t <= qt + 1e-6; t += qs) g += `<line x1="${lx}" x2="${lx + lw}" y1="${qy(t)}" y2="${qy(t)}" stroke="#E5E5E5"/><text x="${lx - 6}" y="${qy(t) + 4}" font-size="10" text-anchor="end" fill="#595959">${Math.round(t / 1000).toLocaleString()}</text>`;
+  const qb = lw / 4;
+  Q.forEach((o, i) => {
+    const cx = lx + qb * i + qb / 2, bw = 74; let acc = 0;
+    k.forEach(s => { const v = o[s]; if (!v) return; const h = ph * v / qt; g += `<rect x="${cx - bw / 2}" y="${qy(acc + v)}" width="${bw}" height="${h}" fill="${PCOL[s]}"><title>${o.q} ${s}: ${usd(v)}</title></rect>`; if (h > 15) g += `<text x="${cx}" y="${qy(acc + v) + h / 2 + 4}" font-size="10" text-anchor="middle" fill="${s === "possible" ? "#000" : "#fff"}">${Math.round(v / 1000).toLocaleString()}</text>`; acc += v; });
+    g += `<text x="${cx}" y="${qy(o.total) - 6}" font-size="11" font-weight="700" text-anchor="middle">${Math.round(o.total / 1000).toLocaleString()}</text>`;
+    if (o.plan) g += `<line x1="${cx - 50}" x2="${cx + 50}" y1="${qy(o.plan)}" y2="${qy(o.plan)}" stroke="#000" stroke-width="3"/><text x="${cx + 54}" y="${qy(o.plan) + 4}" font-size="10">${Math.round(o.plan / 1000).toLocaleString()}</text>`;
+    if (o.py) g += `<line x1="${cx - 50}" x2="${cx + 50}" y1="${qy(o.py)}" y2="${qy(o.py)}" stroke="${C.light}" stroke-width="3"/><text x="${cx - 54}" y="${qy(o.py) + 4}" font-size="10" text-anchor="end" fill="#7F7F7F">${Math.round(o.py / 1000).toLocaleString()}</text>`;
+    g += `<text x="${cx}" y="${mt + ph + 16}" font-size="11" text-anchor="middle" fill="#595959">${o.q} ${fy}</text>`;
+  });
+  g += `<line x1="${lx}" x2="${lx + lw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/>`;
+  // right panel: full year ($MM)
+  const rx = 730, rw = 360, fmax = Math.max(1, fyTot, planFy || 0, pyFy || 0), fs = niceStep(fmax / 4), ft = Math.ceil(fmax / fs) * fs, fyY = v => mt + ph - ph * v / ft;
+  g += `<text x="${rx}" y="16" font-size="12" font-weight="700" fill="#595959">Full year ($MM)</text>`;
+  for (let t = 0; t <= ft + 1e-6; t += fs) g += `<line x1="${rx}" x2="${rx + rw}" y1="${fyY(t)}" y2="${fyY(t)}" stroke="#E5E5E5"/><text x="${rx - 6}" y="${fyY(t) + 4}" font-size="10" text-anchor="end" fill="#595959">${(t / 1e6).toFixed(1)}</text>`;
+  const bars = [];
+  if (hasPY) bars.push({lab: `CY${fyN - 1} Actuals`, parts: [[pyFy, C.light, "Actuals"]]});
+  if (canPlan) bars.push({lab: `CY${fy} Plan`, parts: [[planFy, "#D9D9D9", "Plan"]]});
+  bars.push({lab: `CY${fy} Estimate`, parts: k.map(s => [FY[s], PCOL[s], s])});
+  const fb = rw / bars.length;
+  bars.forEach((b, i) => { const cx = rx + fb * i + fb / 2, bw = 66; let acc = 0;
+    b.parts.forEach(([v, col, ttl]) => { if (!v) return; const h = ph * v / ft; g += `<rect x="${cx - bw / 2}" y="${fyY(acc + v)}" width="${bw}" height="${h}" fill="${col}"><title>${b.lab} ${ttl}: ${usd(v)}</title></rect>`; if (h > 15) g += `<text x="${cx}" y="${fyY(acc + v) + h / 2 + 4}" font-size="10" text-anchor="middle" fill="${col === PCOL.possible || col === "#D9D9D9" || col === C.light ? "#000" : "#fff"}">${(v / 1e6).toFixed(2)}</text>`; acc += v; });
+    g += `<text x="${cx}" y="${fyY(acc) - 6}" font-size="11" font-weight="700" text-anchor="middle">$${(acc / 1e6).toFixed(2)}M</text><text x="${cx}" y="${mt + ph + 16}" font-size="11" text-anchor="middle" fill="#595959">${b.lab}</text>`; });
+  g += `<line x1="${rx}" x2="${rx + rw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#A6A6A6"/>`;
+  const inc = ["Secured", P.probable && "Probable", P.possible && "Possible"].filter(Boolean).join(" + ");
+  $("#pOutlook").innerHTML = `<div class="chartbox" style="margin-top:12px"><h3>CY${fy} Outlook: Quarterly Invoicing and Full Year vs Plan and CY${fyN - 1}</h3>
+    <div class="legend"><span><i style="background:${PCOL.actual}"></i>Actuals (YTD through ${mlab(S.actuals)})</span><span><i style="background:${PCOL.secured}"></i>Secured</span>${P.probable ? `<span><i style="background:${PCOL.probable}"></i>Probable</span>` : ""}${P.possible ? `<span><i style="background:${PCOL.possible}"></i>Possible</span>` : ""}
+      ${canPlan ? `<span><i class="ln" style="border-color:#000;border-top-style:solid;border-top-width:3px"></i>Quarterly plan</span>` : ""}${hasPY ? `<span><i class="ln" style="border-color:${C.light};border-top-style:solid;border-top-width:3px"></i>CY${fyN - 1} actuals</span>` : ""}</div>
+    <div class="note">Estimate = YTD actuals + ${inc} forecast. ${canPlan ? "" : "Plan is shown for all clients only. "}${feeNote()}.</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px" role="img" aria-label="CY${fy} outlook">${g}</svg></div>`;
 }
 
-// ---------------------------------------------------------------- Tab 4: Project Review (table, project level)
-const RV = {onlyRange: true, q: "", mode: "range", month: null, act: true, inact: true};
+// ---------------------------------------------------------------- Tab: Project Review (table, project level)
+const RV = {onlyRange: true, q: "", act: true, inact: true};
 const RV_STAT = [["Secured", true], ["Probable", "probable"], ["Possible", "possible"]];
-function reviewMonthsInit() {
-  const fy = fyOf();
-  if (!P.from || !S.months.includes(P.from)) { P.from = S.months[0]; P.to = S.months.filter(m => m.startsWith(fy)).pop(); P.sel = null; }
-  if (!RV.month || !S.months.includes(RV.month)) RV.month = S.actuals && S.months.includes(S.actuals) ? S.actuals : S.months[0];
-}
-/* active = the project still has an expected (forecast) invoice after the actuals month; inactive = nothing expected */
 function isActiveProject(e) { return S.months.some(m => !isAct(m) && (e.months[m] || 0) > 0.5); }
-function reviewMonths() { return RV.mode === "month" ? [RV.month] : rangeMonths(); }
+const pfInvoiced = e => e.hist ? e.act_total : (e.act_total || 0) - (S.expAll[e.po] || 0);
 function reviewData(months) {
-  const q = RV.q.trim().toLowerCase(), groups = [];
+  const q = RV.q.trim().toLowerCase(), groups = [], am = allMonths();
   RV_STAT.forEach(([st, flag]) => {
     if (flag !== true && !P[flag]) return;
-    let rows = S.engagements.filter(e => e.status === st && (P.owner === "__all" || e.owner === P.owner));
-    if (q) rows = rows.filter(e => (e.client + " " + e.engagement + " " + e.po).toLowerCase().includes(q));
-    rows = rows.filter(e => S.months.some(m => (e.months[m] || 0) > 0.5)).filter(e => !RV.onlyRange || months.some(m => Math.abs(e.months[m] || 0) > 0.5));
+    let rows = allRows().filter(e => e.status === st && (P.client === "__all" || e.cname === P.client) && (P.project === "__all" || String(e.id) === P.project));
+    if (q) rows = rows.filter(e => (e.cname + " " + e.client + " " + e.engagement + " " + e.po).toLowerCase().includes(q));
+    rows = rows.filter(e => am.some(m => cellTot(e, m) > 0.5)).filter(e => !RV.onlyRange || months.some(m => Math.abs(cellTot(e, m)) > 0.5));
     const all = rows.map(e => ({e, active: isActiveProject(e)}));
-    const nAct = all.filter(x => x.active).length, nIn = all.length - nAct;
-    const shown = all.filter(x => x.active ? RV.act : RV.inact)
-      .sort((a, b) => (a.e.client || "").localeCompare(b.e.client || "") || (a.e.engagement || "").localeCompare(b.e.engagement || ""));
-    groups.push({st, rows: shown, nAct, nIn});
+    const nAct = all.filter(x => x.active).length;
+    const shown = all.filter(x => x.active ? RV.act : RV.inact).sort((a, b) => (a.e.cname || "").localeCompare(b.e.cname || "") || (a.e.engagement || "").localeCompare(b.e.engagement || ""));
+    groups.push({st, rows: shown, nAct, nIn: all.length - nAct});
   });
   return groups;
 }
 function renderReview() {
-  reviewMonthsInit();
-  const p = $("#tab-review"), fy = fyOf(), months = reviewMonths(), groups = reviewData(months);
-  const opts = (sel) => S.months.map(m => `<option value="${m}" ${m === sel ? "selected" : ""}>${mlab(m)}</option>`).join("");
+  initRange();
+  const p = $("#tab-review"), months = rangeMonths(), groups = reviewData(months), fy = fyOf(), f = filterControls("r");
   const nextM = S.months.find(m => !isAct(m));
-  const sums = rows => {
-    const o = {sow: 0, pf: 0, act_total: 0, act_pf: 0, m: {}}; months.forEach(m => o.m[m] = 0);
-    rows.forEach(e => { o.sow += e.sow || 0; o.pf += e.pf || 0; o.act_total += e.act_total || 0; o.act_pf += e.act_pf || 0; months.forEach(m => o.m[m] += e.months[m] || 0); });
-    return o;
-  };
+  const sums = rows => { const o = {sow: 0, pf: 0, tot: 0, pfi: 0, m: {}}; months.forEach(m => o.m[m] = 0);
+    rows.forEach(e => { o.sow += e.sow || 0; o.pf += e.pf || 0; o.tot += e.act_total || 0; o.pfi += pfInvoiced(e); months.forEach(m => o.m[m] += cellTot(e, m)); }); return o; };
   const NC = 9 + months.length, num = v => `<td class="num">${usd(v)}</td>`;
-  const totRow = (label, rows) => { const s = sums(rows); return `<tr class="tot"><td class="s1 sub-bg"></td><td class="s2 sub-bg">${label}</td><td></td><td></td><td></td>${num(s.sow)}${num(s.pf)}${num(s.act_total)}${num(s.act_pf)}${months.map(m => num(s.m[m])).join("")}</tr>`; };
-  const projRow = ({e, active}) => `<tr><td class="id s1">${esc(e.cy)}</td><td class="id s2">${esc(e.client)}</td><td>${esc(e.engagement)}</td><td>${esc(e.po)}</td><td class="${active ? "tag-act" : "tag-in"}">${active ? "Active" : "Inactive"}</td>${num(e.sow)}${num(e.pf)}${num(e.act_total)}${num(e.act_pf)}${months.map(m => `<td class="num ${isAct(m) ? "" : "fm"}">${usd(e.months[m])}</td>`).join("")}</tr>`;
-  let body = "", all = [];
-  const counts = [];
-  groups.forEach(g => {
-    const rows = g.rows.map(x => x.e); all = all.concat(rows);
-    counts.push(`<b>${g.st}</b>: ${g.nAct} active, ${g.nIn} inactive`);
+  const totRow = (label, rows) => { const s = sums(rows); return `<tr class="tot"><td class="s1 sub-bg"></td><td class="s2 sub-bg">${label}</td><td></td><td></td><td></td>${num(s.sow)}${num(s.pf)}${num(s.tot)}${num(s.pfi)}${months.map(m => num(s.m[m])).join("")}</tr>`; };
+  const projRow = ({e, active}) => `<tr><td class="id s1">${esc(e.cy)}</td><td class="id s2">${esc(e.cname)}</td><td>${esc(e.engagement)}</td><td>${esc(e.po)}</td><td class="${active ? "tag-act" : "tag-in"}">${active ? "Active" : "Inactive"}</td>${num(e.sow)}${num(e.pf)}${num(e.act_total)}${num(pfInvoiced(e))}${months.map(m => `<td class="num ${isAct(m) ? "" : "fm"}">${usd(cellTot(e, m))}</td>`).join("")}</tr>`;
+  let body = "", all = []; const counts = [];
+  groups.forEach(g => { const rows = g.rows.map(x => x.e); all = all.concat(rows); counts.push(`<b>${g.st}</b>: ${g.nAct} active, ${g.nIn} inactive`);
     body += `<tr class="stband st-${g.st}"><td colspan="${NC}"><b>${g.st}</b> &nbsp; ${rows.length} projects shown</td></tr>`;
     body += g.rows.map(projRow).join("") || `<tr><td colspan="${NC}" class="note" style="padding:4px 10px">No projects</td></tr>`;
-    if (rows.length) body += totRow(`${g.st} total`, rows);
-  });
+    if (rows.length) body += totRow(`${g.st} total`, rows); });
   body += totRow("Grand total", all);
-  const single = RV.mode === "month";
-  p.innerHTML = `<div class="bar"><h2>Project Review</h2><span class="sp"></span><span class="note">One row per project. Actuals through ${mlab(S.actuals)}; shaded months are forecast. On-Hold, Lost and For 2027 projects are not shown.</span></div>
-  <div class="ctl">
-    <div><b>Include in forecast</b><label><input type="checkbox" checked disabled> Secured</label>
-      <label><input type="checkbox" id="rProb" ${P.probable ? "checked" : ""}> Probable</label><label><input type="checkbox" id="rPoss" ${P.possible ? "checked" : ""}> Possible</label></div>
+  p.innerHTML = `<div class="bar"><h2>Project Review</h2><span class="sp"></span><span class="note">One row per project. Actuals through ${mlab(S.actuals)}; shaded months are forecast. ${feeNote()}. On-Hold, Lost and For 2027 projects are not shown.</span></div>
+  <div class="ctl">${f.include}
     <div><b>Show</b><label><input type="checkbox" id="rAct" ${RV.act ? "checked" : ""}> Active</label><label><input type="checkbox" id="rIn" ${RV.inact ? "checked" : ""}> Inactive</label></div>
-    <div><b>View</b><label><input type="radio" name="rMode" value="range" ${single ? "" : "checked"}> Date range</label><label><input type="radio" name="rMode" value="month" ${single ? "checked" : ""}> Single month</label>
-      ${single ? `<button class="btn sm" id="rPrev">&lsaquo;</button><select id="rMonth">${opts(RV.month)}</select><button class="btn sm" id="rNext">&rsaquo;</button>`
-               : `<select id="rFrom">${opts(P.from)}</select> to <select id="rTo">${opts(P.to)}</select><button class="btn sm" id="rFy">CY${fy}</button><button class="btn sm" id="rAll">All months</button>`}</div>
-    <div><b>Stakeholder</b> <select id="rOwn"><option value="__all">All</option>${S.owners.map(o => `<option value="${esc(o)}" ${o === P.owner ? "selected" : ""}>${esc(ownerLabel(o))}</option>`).join("")}</select></div>
-    <div><input id="rQ" placeholder="Search client, project, PO..." value="${esc(RV.q)}" style="padding:4px 6px;border:1px solid var(--line);width:200px">
-      <label><input type="checkbox" id="rOnly" ${RV.onlyRange ? "checked" : ""}> Only projects with amounts in ${single ? "the month" : "the range"}</label>
-      <button class="btn sm" id="rCsv">Download CSV</button></div>
-  </div>
-  <div class="note" style="margin-bottom:8px">${counts.join(" &nbsp;|&nbsp; ")} &nbsp;|&nbsp; <b>Active</b> = has an expected invoice in ${nextM ? mlab(nextM) : "a later month"} or later. <b>Inactive</b> = nothing expected after ${mlab(S.actuals)}.</div>
-  <div class="scroll"><table class="xl review"><thead><tr><th class="s1" style="min-width:46px">CY</th><th class="s2" style="min-width:150px">Client</th><th style="min-width:260px">Project</th><th style="min-width:110px">PO #</th><th style="min-width:64px">Active / Inactive</th><th>SOW ($)</th><th>PF ($)</th><th>Total Actual ($)</th><th>YTD Invoiced PF ($)</th>
-   ${months.map(m => `<th class="${m.startsWith(fy) ? "" : "m27"}" style="min-width:70px">${mlab(m)}<br><span style="font-weight:400;font-size:9px">${isAct(m) ? "Actual" : "Forecast"}</span></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
-  $("#rProb").onchange = e => { P.probable = e.target.checked; renderReview(); };
-  $("#rPoss").onchange = e => { P.possible = e.target.checked; renderReview(); };
+    ${f.fees}${f.range}${f.client}
+    <div><input id="rQ" placeholder="Search client, project, PO..." value="${esc(RV.q)}" style="padding:4px 6px;border:1px solid var(--line);width:190px">
+      <label><input type="checkbox" id="rOnly" ${RV.onlyRange ? "checked" : ""}> Only projects with amounts in the range</label><button class="btn sm" id="rCsv">Download CSV</button></div></div>
+  <div class="note" style="margin-bottom:8px">${counts.join(" &nbsp;|&nbsp; ")} &nbsp;|&nbsp; <b>Active</b> = has an expected invoice in ${nextM ? mlab(nextM) : "a later month"} or later. <b>Inactive</b> = nothing expected after ${mlab(S.actuals)}.
+    &nbsp;|&nbsp; <b>Total Invoiced</b> = all invoices on the PO to date (PF + T&E). <b>PF Invoiced</b> = professional fees invoiced to date.</div>
+  <div class="scroll"><table class="xl review"><thead><tr><th class="s1" style="min-width:46px">CY</th><th class="s2" style="min-width:150px">Client</th><th style="min-width:260px">Project</th><th style="min-width:110px">PO #</th><th style="min-width:64px">Active / Inactive</th><th>SOW ($)</th><th>PF ($)</th><th>Total Invoiced ($)</th><th>PF Invoiced ($)</th>
+   ${months.map(m => `<th class="${m.startsWith(fy) || m < S.months[0] ? "" : "m27"}" style="min-width:70px">${mlab(m)}<br><span style="font-weight:400;font-size:9px">${isAct(m) ? "Actual" : "Forecast"}</span></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
+  wireFilters("r", renderReview); wireYearBtns(p, renderReview);
   $("#rAct").onchange = e => { RV.act = e.target.checked; renderReview(); };
   $("#rIn").onchange = e => { RV.inact = e.target.checked; renderReview(); };
-  p.querySelectorAll('input[name="rMode"]').forEach(r => r.onchange = e => { RV.mode = e.target.value; renderReview(); });
-  if (single) {
-    $("#rMonth").onchange = e => { RV.month = e.target.value; renderReview(); };
-    const step = d => { const i = S.months.indexOf(RV.month) + d; if (i >= 0 && i < S.months.length) { RV.month = S.months[i]; renderReview(); } };
-    $("#rPrev").onclick = () => step(-1); $("#rNext").onclick = () => step(1);
-  } else {
-    $("#rFrom").onchange = e => { P.from = e.target.value; renderReview(); };
-    $("#rTo").onchange = e => { P.to = e.target.value; renderReview(); };
-    $("#rFy").onclick = () => { const f = S.months.filter(m => m.startsWith(fy)); P.from = f[0]; P.to = f[f.length - 1]; renderReview(); };
-    $("#rAll").onclick = () => { P.from = S.months[0]; P.to = S.months[S.months.length - 1]; renderReview(); };
-  }
-  $("#rOwn").onchange = e => { P.owner = e.target.value; renderReview(); };
   $("#rOnly").onchange = e => { RV.onlyRange = e.target.checked; renderReview(); };
   let t; $("#rQ").oninput = e => { clearTimeout(t); t = setTimeout(() => { RV.q = e.target.value; renderReview(); const s = $("#rQ"); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }, 350); };
   $("#rCsv").onclick = () => {
-    const lines = [["Status", "Active / Inactive", "CY", "Client", "Project", "PO #", "SOW", "PF", "Total Actual", "YTD Invoiced PF", ...months.map(mlab)]];
-    groups.forEach(g => g.rows.forEach(({e, active}) => lines.push([g.st, active ? "Active" : "Inactive", e.cy, e.client, e.engagement, e.po, Math.round(e.sow || 0), Math.round(e.pf || 0), Math.round(e.act_total || 0), Math.round(e.act_pf || 0), ...months.map(m => Math.round(e.months[m] || 0))])));
+    const lines = [["Status", "Active / Inactive", "CY", "Client", "Project", "PO #", "SOW", "PF", "Total Invoiced", "PF Invoiced", ...months.map(mlab)]];
+    groups.forEach(g => g.rows.forEach(({e, active}) => lines.push([g.st, active ? "Active" : "Inactive", e.cy, e.cname, e.engagement, e.po, Math.round(e.sow || 0), Math.round(e.pf || 0), Math.round(e.act_total || 0), Math.round(pfInvoiced(e)), ...months.map(m => Math.round(cellTot(e, m)))])));
     const csv = lines.map(r => r.map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], {type: "text/csv"})); a.download = "Project Review.csv"; a.click();
   };
 }
 
 // ---------------------------------------------------------------- Tab 5: Source of Business
-const SB = {view: "bucket", year: null, data: null};
+const SB = {view: "bucket", year: null, data: null, client: "__all", project: "__all"};
 const BCOL = {"Cycle Support": C.red, "Models": C.grey, "MR": C.teal, "Platforms": C.gold, "BD&L": C.blue, "Not yet allocated": "#D9D9D9"};
 const TCOL = {"Top 50": C.red, "Spec Pharma": C.grey, "Emerging": C.teal, "Not mapped": "#D9D9D9"};
 async function renderSob() {
@@ -521,13 +559,13 @@ async function renderSob() {
     <span class="note">Professional fees before discounts, excluding T&E and pass-through. ${fy} = actuals through ${mlab(S.actuals)} + ${inc}.</span></div>
     <div class="ctl"><div><b>Include in ${fy}</b><label><input type="checkbox" checked disabled> Secured</label>
       <label><input type="checkbox" id="sProb" ${P.probable ? "checked" : ""}> Probable</label><label><input type="checkbox" id="sPoss" ${P.possible ? "checked" : ""}> Possible</label></div>
-      <div class="pills"><button data-v="bucket" class="${SB.view === "bucket" ? "on" : ""}">4a. Type of engagement</button><button data-v="ctype" class="${SB.view === "ctype" ? "on" : ""}">4b. Top 50 / Spec Pharma / Emerging</button><button data-v="newcont" class="${SB.view === "newcont" ? "on" : ""}">4c. New vs continuing clients</button></div></div>
+      <div class="pills"><button data-v="bucket" class="${SB.view === "bucket" ? "on" : ""}">4a. Type of engagement</button><button data-v="ctype" class="${SB.view === "ctype" ? "on" : ""}">4b. Top 50 / Spec Pharma / Emerging</button><button data-v="newcont" class="${SB.view === "newcont" ? "on" : ""}">4c. New vs continuing clients</button><button data-v="client" class="${SB.view === "client" ? "on" : ""}">4d. Revenue by client</button></div></div>
     ${noData ? `<div class="empty">No Source of Business data yet. Upload the workbook that contains the "SOB PO Map" and "Client Summary" sheets.</div>` : `<div id="sobBody"></div>`}`;
   $("#sProb").onchange = e => { P.probable = e.target.checked; renderSob(); };
   $("#sPoss").onchange = e => { P.possible = e.target.checked; renderSob(); };
-  p.querySelectorAll(".pills button").forEach(b => b.onclick = () => { SB.view = b.dataset.v; renderSob(); });
+  p.querySelectorAll(".pills button").forEach(b => b.onclick = () => { SB.view = b.dataset.v; SB.client = "__all"; SB.project = "__all"; renderSob(); });
   if (noData) return;
-  ({bucket: () => sobCategory(d.buckets, d.by_bucket, BCOL, "bucket"), ctype: () => sobCategory(d.types, d.by_type, TCOL, "ctype"), newcont: sobNewCont})[SB.view]();
+  ({bucket: () => sobCategory(d.buckets, d.by_bucket, BCOL, "bucket"), ctype: () => sobCategory(d.types, d.by_type, TCOL, "ctype"), newcont: sobNewCont, client: sobByClient})[SB.view]();
 }
 /* stacked bars by year; cfg: {labels, series:[{name,color,values}], totalLabels} ; click a year */
 function stackedYears(cfg) {
@@ -577,17 +615,44 @@ function sobCategory(cats, byYear, COL, mode) {
   wireSob(); sobDetail(mode);
 }
 function sobDetail(mode) {
-  const d = SB.data, y = +SB.year, rows = d.detail.filter(r => r.year === y).sort((a, b) => b.total - a.total);
-  const cats = mode === "bucket" ? d.buckets : null;
+  const d = SB.data, y = +SB.year, yearRows = d.detail.filter(r => r.year === y);
+  const clients = [...new Set(yearRows.map(r => r.cname))].sort((a, b) => a.localeCompare(b));
+  if (SB.client !== "__all" && !clients.includes(SB.client)) { SB.client = "__all"; SB.project = "__all"; }
+  const projKey = r => r.engagement + "\u0001" + r.po;
+  const projs = SB.client === "__all" ? [] : yearRows.filter(r => r.cname === SB.client);
+  if (SB.project !== "__all" && !projs.some(r => projKey(r) === SB.project)) SB.project = "__all";
+  const rows = yearRows.filter(r => (SB.client === "__all" || r.cname === SB.client) && (SB.project === "__all" || projKey(r) === SB.project)).sort((a, b) => b.total - a.total);
   const tot = rows.reduce((a, r) => a + r.total, 0);
-  $("#sobDetail").innerHTML = `<div class="chartbox" style="margin-top:14px"><h3>Engagement to SOB mapping: ${ylab(y, d)} (${rows.length} POs, ${usd(tot)})</h3>
+  $("#sobDetail").innerHTML = `<div class="chartbox" style="margin-top:12px"><div class="bar" style="margin-bottom:6px"><h3 style="margin:0">Engagement to SOB mapping: ${ylab(y, d)} (${rows.length} POs, ${usd(tot)})</h3><span class="sp"></span>
+   <label class="lbl">Client <select id="sbCl"><option value="__all">All clients</option>${clients.map(c => `<option value="${esc(c)}" ${c === SB.client ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+   <label class="lbl">Project <select id="sbPj" ${SB.client === "__all" ? "disabled" : ""}><option value="__all">All projects</option>${projs.map(r => `<option value="${esc(projKey(r))}" ${projKey(r) === SB.project ? "selected" : ""}>${esc((r.engagement || "(no name)").slice(0, 60))}</option>`).join("")}</select></label></div>
    <div class="scroll" style="max-height:380px"><table class="xl"><thead><tr><th style="text-align:left;min-width:150px">Client</th><th style="min-width:280px">Engagement</th><th>PO #</th><th>Customer type</th><th>SOB bucket</th><th>Total ($)</th></tr></thead><tbody>
-   ${rows.map(r => `<tr><td class="id">${esc(r.client)}</td><td>${esc(r.engagement)}</td><td>${esc(r.po)}</td><td>${esc(r.ctype)}</td><td>${Object.keys(r.buckets).map(b => esc(b) + (Object.keys(r.buckets).length > 1 ? " " + Math.round(r.buckets[b] / r.total * 100) + "%" : "")).join(" / ")}</td><td class="num">${usd(r.total)}</td></tr>`).join("")}
+   ${rows.map(r => `<tr><td class="id">${esc(r.cname)}</td><td>${esc(r.engagement)}</td><td>${esc(r.po)}</td><td>${esc(r.ctype)}</td><td>${Object.keys(r.buckets).map(b => esc(b) + (Object.keys(r.buckets).length > 1 ? " " + Math.round(r.buckets[b] / r.total * 100) + "%" : "")).join(" / ")}</td><td class="num">${usd(r.total)}</td></tr>`).join("")}
    <tr class="tot"><td>Total</td><td></td><td></td><td></td><td></td><td class="num">${usd(tot)}</td></tr></tbody></table></div></div>`;
+  $("#sbCl").onchange = e => { SB.client = e.target.value; SB.project = "__all"; sobDetail(mode); };
+  $("#sbPj").onchange = e => { SB.project = e.target.value; sobDetail(mode); };
+}
+/* 4d: revenue contribution by client, stacked by year */
+const CPAL = [C.red, C.grey, C.teal, C.gold, C.blue, "#196B24", "#E06666", "#A6A6A6", "#7FCCCC", "#8DB4C6", "#8FC599", "#F0D995", "#C9A0A0", "#262626"];
+function sobByClient() {
+  const d = SB.data, years = d.years, body = $("#sobBody");
+  const tots = {}; years.forEach(y => Object.entries(d.by_client[y] || {}).forEach(([c, v]) => tots[c] = (tots[c] || 0) + v));
+  const ranked = Object.keys(tots).sort((a, b) => tots[b] - tots[a]), top = ranked.slice(0, 13), rest = ranked.slice(13);
+  const series = top.map((c, i) => ({name: c, color: CPAL[i], values: years.map(y => (d.by_client[y] || {})[c] || 0)}));
+  if (rest.length) series.push({name: "Other clients", color: "#D9D9D9", values: years.map(y => rest.reduce((a, c) => a + ((d.by_client[y] || {})[c] || 0), 0))});
+  const tot = years.map((y, i) => series.reduce((a, s) => a + s.values[i], 0)), cnt = years.map(y => Object.values(d.by_client[y] || {}).filter(v => v > 0.5).length);
+  const mix = `<div class="scroll" style="max-height:420px"><table class="xl"><thead><tr><th style="text-align:left;min-width:170px">Client</th>${years.map(y => `<th>${ylab(y, d)}</th>`).join("")}${years.map(y => `<th>${y} %</th>`).join("")}</tr></thead><tbody>
+    ${series.map(s => `<tr><td class="id"><i style="display:inline-block;width:9px;height:9px;background:${s.color};margin-right:6px"></i>${esc(s.name)}</td>${s.values.map(v => `<td class="num">${v > 0.5 ? kfmt(v) : "-"}</td>`).join("")}${s.values.map((v, i) => `<td class="num">${v > 0.5 && tot[i] ? (v / tot[i] * 100).toFixed(0) + "%" : "-"}</td>`).join("")}</tr>`).join("")}
+    <tr class="tot"><td>Total ($K)</td>${tot.map(v => `<td class="num">${kfmt(v)}</td>`).join("")}${tot.map(() => `<td class="num">100%</td>`).join("")}</tr>
+    <tr class="tot"><td>Number of clients</td>${cnt.map(v => `<td class="num">${v}</td>`).join("")}${cnt.map(() => `<td></td>`).join("")}</tr></tbody></table></div>`;
+  body.innerHTML = `<div class="two2"><div class="chartbox"><h3>Professional fees by client ($MM)</h3><div class="legend wrap">${series.map(s => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div><div class="note">Click a year for the engagement list. Top 13 clients over all years shown; the rest are grouped as Other clients.</div>
+      ${stackedYears({labels: years.map(y => ylab(y, d)), keys: years, series})}</div>
+    <div class="chartbox"><h3>Client contribution by year</h3>${mix}</div></div><div id="sobDetail"></div>`;
+  wireSob(); sobDetail("client");
 }
 function wireSob() {
   const p = $("#tab-sob");
-  p.querySelectorAll(".yhit").forEach(r => r.onclick = () => { SB.year = r.dataset.y; renderSob(); });
+  p.querySelectorAll(".yhit").forEach(r => r.onclick = () => { SB.year = r.dataset.y; SB.client = "__all"; SB.project = "__all"; renderSob(); });
   p.querySelectorAll(".mapbtn").forEach(b => b.onclick = async () => {
     const sel = b.parentElement.querySelector("select").value; if (!sel) return toast("Choose a value first", true);
     try {

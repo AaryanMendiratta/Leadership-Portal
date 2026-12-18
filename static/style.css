@@ -103,3 +103,11 @@ ul.call{margin:6px 0 0;padding-left:18px;line-height:1.55}
 .review tr.sub td{background:var(--mid)}
 .review td.tag-act{color:#196B24;font-weight:700;text-align:center}.review td.tag-in{color:#7F7F7F;text-align:center}
 .ctl input[type=radio]{margin-right:3px}
+.tsp{flex:1}.tlabel{align-self:center;color:var(--hdr2);font-size:11px;margin-right:4px}
+.tabs button.minor{background:#fff;color:var(--hdr2);padding:5px 12px;font-size:11.5px;border-style:dashed}
+.tabs button.minor.on{background:var(--hdr2);color:#fff;border-color:var(--hdr2);border-style:solid}
+.mpgrid{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:12px;align-items:start}
+@media(max-width:1000px){.mpgrid{grid-template-columns:1fr}}
+.sumpanel{border:1px solid var(--line);padding:10px 14px}.sumpanel h3{margin:0 0 6px;font-size:14px;color:var(--title)}
+.sumpanel .k{border-top:1px solid var(--border);padding:7px 0}.sumpanel .k:first-of-type{border-top:none}
+.legend.wrap{flex-wrap:wrap;gap:6px 14px}
