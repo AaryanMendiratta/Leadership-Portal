@@ -130,3 +130,5 @@ ul.call{margin:6px 0 0;padding-left:18px;line-height:1.55}
 .sob2 ul.call,.sob2b ul.call{margin-bottom:10px}.sob2b{grid-template-columns:minmax(0,4fr) minmax(0,8fr)}
 
 .fit{width:100%;min-height:200px}.fit svg{display:block}
+
+svg text.hl{paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}

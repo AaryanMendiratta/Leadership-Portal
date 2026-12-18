@@ -432,16 +432,17 @@ function projSvg(ser, canPlan, W) {
   for (let t = 0; t <= top + 1e-6; t += step) g += `<line x1="${ml}" x2="${ml + pw}" y1="${y(t)}" y2="${y(t)}" stroke="#E6E6E6"/><text x="${ml - 8}" y="${y(t) + 4}" font-size="11.5" fill="#595959" text-anchor="end">${axisK(t)}</text>`;
   g += `<text transform="translate(14 ${mt + ph / 2}) rotate(-90)" font-size="11.5" fill="#595959" text-anchor="middle">Invoiced ($)</text>`;
   ser.forEach((x, i) => { if (x.m === P.sel) g += `<rect x="${ml + band * i + 2}" y="${mt - 8}" width="${band - 4}" height="${ph + 8}" fill="#F2F2F2"/>`; });
+  let lbl = "";
   const rot = band < 50;
   ser.forEach((x, i) => {
     const cx = ml + band * i + band / 2; let acc = 0;
     ["actual", "secured", "probable", "possible"].forEach(k => { const v = x[k]; if (!v) return; g += `<rect x="${cx - bw / 2}" y="${y(acc + v)}" width="${bw}" height="${ph * v / top}" fill="${PCOL[k]}"><title>${mlab(x.m)} ${k}: ${usd(v)}</title></rect>`; acc += v; });
-    if (x.total) g += `<text x="${cx}" y="${y(x.total) - 6}" font-size="12" font-weight="700" fill="#333" text-anchor="middle">${Math.round(x.total / 1000).toLocaleString()}</text>`;
+    if (x.total) lbl += `<text x="${cx}" class="hl" y="${y(x.total) - 6}" font-size="12" font-weight="700" fill="#333" text-anchor="middle">${Math.round(x.total / 1000).toLocaleString()}</text>`;
     g += `<text x="${cx}" y="${mt + ph + 18}" font-size="11.5" text-anchor="${rot ? "end" : "middle"}" ${rot ? `transform="rotate(-40 ${cx} ${mt + ph + 18})"` : ""} fill="${x.m === P.sel ? C.red : "#595959"}" font-weight="${x.m === P.sel ? 700 : 400}">${mlab(x.m)}</text>`;
     g += `<rect class="hit" data-m="${x.m}" x="${cx - band / 2}" y="${mt - 8}" width="${band}" height="${ph + 40}" fill="transparent" style="cursor:pointer"><title>${mlab(x.m)} total: ${usd(x.total)}</title></rect>`;
   });
   const line = (f, col, dash) => { const pts = ser.map((x, i) => [ml + band * i + band / 2, f(x.m)]).filter(q => q[1] != null); if (pts.length) g += `<polyline fill="none" stroke="${col}" stroke-width="2.2" ${dash ? 'stroke-dasharray="5 3"' : ""} points="${pts.map(q => q[0] + "," + y(q[1])).join(" ")}"/>` + pts.map(q => `<circle cx="${q[0]}" cy="${y(q[1])}" r="3" fill="${col}"/>`).join(""); };
-  line(planV, "#000", true); line(pyV, C.light, false);
+  line(planV, "#000", true); line(pyV, C.light, false); g += lbl;
   g += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#7F7F7F"/><line x1="${ml}" x2="${ml}" y1="${mt}" y2="${mt + ph}" stroke="#7F7F7F"/>`;
   return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="display:block" role="img" aria-label="Monthly projections">${g}</svg>`;
 }
@@ -508,7 +509,7 @@ function drawOutlook(rows, canPlan) {
   const qmax = Math.max(1, ...Q.map(o => Math.max(o.total, o.plan || 0, o.py || 0))), qt = qmax * 1.12, qy = v => mt + ph - ph * v / qt;
   let a = yAx(qt, 0, x0, x0 + lw, v => Math.round(v / 1e3).toLocaleString());
   a += `<text transform="translate(14 ${mt + ph / 2}) rotate(-90)" font-size="11" fill="#595959" text-anchor="middle">Invoiced ($K)</text>`;
-  const gap = 8, bw = Math.max(18, Math.min(60, (qb * 0.9 - 2 * gap) / (1 + (hasPY ? 1 : 0) + (canPlan ? 1 : 0)))), lab = (cx, y, t, w) => `<text x="${cx}" y="${y}" font-size="${w ? 11.5 : 10.5}" font-weight="700" text-anchor="middle" fill="#333">${t}</text>`;
+  const gap = 8, bw = Math.max(18, Math.min(60, (qb * 0.9 - 2 * gap) / (1 + (hasPY ? 1 : 0) + (canPlan ? 1 : 0)))), lab = (cx, y, t, w) => `<text class="hl" x="${cx}" y="${y}" font-size="${w ? 11.5 : 10.5}" font-weight="700" text-anchor="middle" fill="#333">${t}</text>`;
   Q.forEach((o, i) => {
     const gx = x0 + qb * i + qb / 2, cols = [];
     if (o.py != null) cols.push("py"); if (o.plan != null) cols.push("plan"); cols.push("le");
@@ -516,7 +517,7 @@ function drawOutlook(rows, canPlan) {
     cols.forEach((c, j) => {
       const cx = gx - gw / 2 + j * (bw + gap) + bw / 2, K = v => Math.round(v / 1000).toLocaleString();
       if (c === "py") { a += `<rect x="${cx - bw / 2}" y="${qy(o.py)}" width="${bw}" height="${ph * o.py / qt}" fill="#D0D0D0"><title>${o.q} CY${fyN - 1} actuals: ${usd(o.py)}</title></rect>` + lab(cx, qy(o.py) - 6, K(o.py)); a += `<text x="${cx}" y="${mt + ph + 14}" font-size="9.5" text-anchor="middle" fill="#7F7F7F">CY${String(fyN - 1).slice(2)} Act.</text>`; }
-      else if (c === "plan") { a += `<rect x="${cx - bw / 2 + 1}" y="${qy(o.plan)}" width="${bw - 2}" height="${ph * o.plan / qt}" fill="#FBE9E9" stroke="#C00000" stroke-width="1.6" stroke-dasharray="5 3"><title>${o.q} CY${fy} plan: ${usd(o.plan)}</title></rect>` + `<text x="${cx}" y="${qy(o.plan) - 6}" font-size="10.5" font-weight="700" text-anchor="middle" fill="#C00000">${K(o.plan)}</text>`; a += `<text x="${cx}" y="${mt + ph + 14}" font-size="9.5" text-anchor="middle" fill="#7F7F7F">Plan</text>`; }
+      else if (c === "plan") { a += `<rect x="${cx - bw / 2 + 1}" y="${qy(o.plan)}" width="${bw - 2}" height="${ph * o.plan / qt}" fill="#FBE9E9" stroke="#C00000" stroke-width="1.6" stroke-dasharray="5 3"><title>${o.q} CY${fy} plan: ${usd(o.plan)}</title></rect>` + `<text class="hl" x="${cx}" y="${qy(o.plan) - 6}" font-size="10.5" font-weight="700" text-anchor="middle" fill="#C00000">${K(o.plan)}</text>`; a += `<text x="${cx}" y="${mt + ph + 14}" font-size="9.5" text-anchor="middle" fill="#7F7F7F">Plan</text>`; }
       else { let acc = 0;
         k.forEach(ck => { const v = o[ck]; if (!v) return; const h = ph * v / qt;
           a += `<rect x="${cx - bw / 2}" y="${qy(acc + v)}" width="${bw}" height="${h}" fill="${PCOL[ck]}"><title>${o.q} ${ck}: ${usd(v)}</title></rect>`;
@@ -542,7 +543,7 @@ function drawOutlook(rows, canPlan) {
     r.parts.forEach(([v, col, ink, ttl]) => { if (!v) return; const h = ph * v / ft;
       b += `<rect x="${cx - w / 2}" y="${fyY(acc + v)}" width="${w}" height="${h}" fill="${col}" ${r.plan ? 'stroke="#C00000" stroke-width="1.6" stroke-dasharray="5 3"' : ""}><title>${r.lab} ${ttl}: ${usd(v)}</title></rect>`;
       if (h > 16) b += `<text x="${cx}" y="${fyY(acc + v) + h / 2 + 4}" font-size="10" font-weight="700" text-anchor="middle" fill="${ink}">$${(v / 1e6).toFixed(2)}</text>`; acc += v; });
-    b += `<text x="${cx}" y="${fyY(acc) - 7}" font-size="11.5" font-weight="700" text-anchor="middle" fill="#333">$${(acc / 1e6).toFixed(2)}M</text><line x1="${cx - fb / 2}" x2="${cx - fb / 2}" y1="${mt + ph}" y2="${mt + ph + 5}" stroke="#A6A6A6"/><text x="${cx}" y="${mt + ph + 19}" font-size="10.5" text-anchor="middle" fill="#404040">${r.lab}</text>`; });
+    b += `<text class="hl" x="${cx}" y="${fyY(acc) - 7}" font-size="11.5" font-weight="700" text-anchor="middle" fill="#333">$${(acc / 1e6).toFixed(2)}M</text><line x1="${cx - fb / 2}" x2="${cx - fb / 2}" y1="${mt + ph}" y2="${mt + ph + 5}" stroke="#A6A6A6"/><text x="${cx}" y="${mt + ph + 19}" font-size="10.5" text-anchor="middle" fill="#404040">${r.lab.split(" ")[0]}<tspan x="${cx}" dy="13">${r.lab.split(" ").slice(1).join(" ")}</tspan></text>`; });
   b += `<line x1="${fx0}" x2="${fx0 + fw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#7F7F7F"/>`;
   const lg = [["possible", "Possible"], ["probable", "Probable"], ["secured", "Secured"], ["actual", "Actuals"]].filter(([c]) => show[c]);
   lg.forEach(([c, t], i) => { b += `<rect x="${fx0 + fw + 16}" y="${mt + 40 + i * 20}" width="10" height="10" fill="${PCOL[c]}"/><text x="${fx0 + fw + 32}" y="${mt + 49 + i * 20}" font-size="10.5" fill="#404040">${t}</text>`; });
@@ -647,7 +648,7 @@ function drawSob() {
 /* stacked bars by year; cfg: {labels, series:[{name,color,values}], totalLabels} ; click a year */
 function stackedYears(cfg) { return fitDiv(w => stackedSvg(cfg, w)); }
 function stackedSvg(cfg, W) {
-  const n = cfg.labels.length, H = Math.round(Math.min(500, Math.max(380, W * 0.5))), ml = 62, mr = 14, mt = 30, mb = 50, pw = W - ml - mr, ph = H - mt - mb;
+  const n = cfg.labels.length, H = Math.round(Math.min(500, Math.max(380, W * 0.5))), ml = 62, mr = 14, mt = 30, mb = 58, pw = W - ml - mr, ph = H - mt - mb;
   const tot = cfg.labels.map((_, i) => cfg.series.reduce((a, s) => a + (s.values[i] || 0), 0)), max = Math.max(1, ...tot);
   const step = niceStep(max / 5), top = Math.ceil(max / step) * step, band = pw / n, bw = Math.min(110, band * 0.6), y = v => mt + ph - ph * v / top;
   let g = "";
@@ -662,8 +663,8 @@ function stackedSvg(cfg, W) {
       if (h > 17) g += `<text x="${cx}" y="${y(acc + v) + h / 2 + 4}" font-size="10.5" text-anchor="middle" fill="${s.color === "#D9D9D9" || s.color === C.gold ? "#000" : "#fff"}">${(v / 1e6).toFixed(2)}</text>`;
       acc += v;
     });
-    g += `<text x="${cx}" y="${y(acc) - 6}" font-size="13" font-weight="700" text-anchor="middle">$${(acc / 1e6).toFixed(2)}M</text>`;
-    g += `<text x="${cx}" y="${mt + ph + 18}" font-size="11.5" text-anchor="middle" fill="${sel ? C.red : "#595959"}" font-weight="${sel ? 700 : 400}">${esc(lab)}</text>`;
+    g += `<text class="hl" x="${cx}" y="${y(acc) - 6}" font-size="13" font-weight="700" text-anchor="middle">$${(acc / 1e6).toFixed(2)}M</text>`;
+    { const mm_ = String(lab).match(/^(.*?)\s*(\(.*\))$/), l1 = mm_ ? mm_[1] : String(lab), l2 = mm_ ? mm_[2] : ""; g += `<text x="${cx}" y="${mt + ph + 18}" font-size="11.5" text-anchor="middle" fill="${sel ? C.red : "#595959"}" font-weight="${sel ? 700 : 400}">${esc(l1)}${l2 ? `<tspan x="${cx}" dy="14" font-size="10.5">${esc(l2)}</tspan>` : ""}</text>`; }
     g += `<rect class="yhit" data-y="${cfg.keys[i]}" x="${cx - band / 2}" y="${mt - 10}" width="${band}" height="${ph + 50}" fill="transparent" style="cursor:pointer"/>`;
   });
   g += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="#7F7F7F"/><line x1="${ml}" x2="${ml}" y1="${mt}" y2="${mt + ph}" stroke="#7F7F7F"/>`;
