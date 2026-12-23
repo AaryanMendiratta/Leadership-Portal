@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in | Viscadia Performance Report</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;background:#F2F2F2;color:#262626;min-height:100vh;display:flex;flex-direction:column}
+header{background:#F2F2F2;border-bottom:2px solid #C00000;padding:14px 22px;color:#C00000;font-weight:700;font-size:20px}
+main{flex:1;display:flex;align-items:center;justify-content:center;padding:24px}
+.card{background:#fff;border:1px solid #D9D9D9;box-shadow:0 2px 10px rgba(0,0,0,.06);width:100%;max-width:380px;padding:28px}
+.ic{width:46px;height:46px;border-radius:50%;background:#FBE9E9;display:flex;align-items:center;justify-content:center;margin-bottom:12px}
+h1{font-size:19px;margin:0 0 4px;color:#C00000}p{margin:0 0 18px;color:#595959;font-size:13px}
+label{display:block;font-size:12px;font-weight:700;color:#404040;margin:12px 0 4px}
+input{width:100%;padding:9px 10px;border:1px solid #BFBFBF;font-size:14px}input:focus{outline:2px solid #C00000;outline-offset:-1px}
+button{margin-top:18px;width:100%;padding:10px;background:#C00000;color:#fff;border:0;font-size:14px;font-weight:700;cursor:pointer}button:disabled{opacity:.6}
+.err{color:#C00000;font-size:13px;min-height:18px;margin-top:10px}.foot{margin-top:16px;font-size:12px;color:#7F7F7F}
+</style></head><body>
+<header>Viscadia Monthly Performance Report</header>
+<main><form class="card" id="f" autocomplete="on">
+<div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#C00000" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg></div>
+<h1>Sign in</h1><p>Leadership Portal. Use your view-only login to see the data, or the admin login to upload and edit.</p>
+<label for="u">Username</label><input id="u" name="username" autocomplete="username" autofocus required>
+<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
+<div class="err" id="e"></div><button id="b" type="submit">Sign in</button>
+<div class="foot">Confidential. Do not share your login.</div></form></main>
+<script>
+document.getElementById("f").onsubmit=async ev=>{ev.preventDefault();const b=document.getElementById("b"),e=document.getElementById("e");b.disabled=true;e.textContent="";
+try{const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:document.getElementById("u").value,password:document.getElementById("p").value})});
+const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"Could not sign in");location.reload();}catch(x){e.textContent=x.message;b.disabled=false;}};
+</script></body></html>

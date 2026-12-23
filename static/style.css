@@ -136,3 +136,11 @@ svg text.hl{paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:roun
 .roletag{background:#FBE9E9;color:#C00000;border:1px solid #C00000;padding:3px 8px;font-size:12px;font-weight:700;margin-right:8px}
 body.viewer #uploadBtn,body.viewer #exportBtn,body.viewer #namesBtn,body.viewer #iadd,body.viewer #tab-inputs button,body.viewer #tab-invoices tbody button,body.viewer #tab-sob .mapbtn{display:none!important}
 body.viewer #tab-sob .chartbox table.xl select{display:none}
+
+.authwrap{position:relative;display:inline-block;margin-right:8px;vertical-align:middle}
+.authbtn{padding:4px 8px;line-height:0}
+.authmenu{position:absolute;right:0;top:34px;background:#fff;border:1px solid #BFBFBF;box-shadow:0 4px 14px rgba(0,0,0,.15);min-width:180px;z-index:50}
+.authmenu .who{padding:10px 12px;border-bottom:1px solid #E6E6E6;font-size:13px}.authmenu .who span{color:#C00000;font-size:12px}
+.authmenu button{display:block;width:100%;text-align:left;border:0;background:#fff;padding:9px 12px;font-size:13px;cursor:pointer}.authmenu button:hover{background:#F2F2F2}
+
+.authwrap[hidden],.authmenu[hidden]{display:none!important}

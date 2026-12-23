@@ -14,6 +14,7 @@
     <label class="lbl">Actuals through
       <select id="actualsSel"></select>
     </label>
+    <div class="authwrap" id="authWrap" hidden><button class="btn authbtn" id="authBtn" title="Account" aria-label="Account"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg></button><div class="authmenu" id="authMenu" hidden></div></div>
     <button class="btn" id="uploadBtn">Upload Excel</button>
     <button class="btn" id="exportBtn">Export Excel</button>
     <input type="file" id="fileInput" accept=".xlsx,.xlsm" hidden>
@@ -35,6 +36,11 @@
 </main>
 <dialog id="namesDlg"><form method="dialog"><h3>Leader names</h3><div id="namesBody"></div>
   <div class="dlgBtns"><button class="btn" value="cancel">Cancel</button><button class="btn red" id="namesSave" value="ok">Save</button></div></form></dialog>
+<dialog id="loginDlg"><form id="loginForm" method="dialog"><h3>Admin login</h3><div class="note" style="margin-bottom:8px">Sign in with the admin login to upload, edit and export.</div>
+  <label class="lbl" style="display:block;margin-bottom:6px">Username<br><input id="lu" autocomplete="username" style="width:100%;padding:6px"></label>
+  <label class="lbl" style="display:block">Password<br><input id="lp" type="password" autocomplete="current-password" style="width:100%;padding:6px"></label>
+  <div id="lerr" style="color:#C00000;font-size:12px;min-height:16px;margin-top:6px"></div>
+  <div class="dlgBtns"><button class="btn" type="button" id="lcancel">Cancel</button><button class="btn red" type="submit" id="lgo">Sign in</button></div></form></dialog>
 <div id="toast"></div>
 <script src="/static/app.js"></script>
 </body>

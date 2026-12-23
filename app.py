@@ -111,34 +111,76 @@ app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
 
 
-# ------------------------------------------------------------- optional password
-def _role():
-    """admin = BASIC_AUTH_USER/PASS (full access). viewer = VIEWER_USER/VIEWER_PASS (read-only).
-    Returns None when the login is wrong. If no admin login is configured the site is open (local use)."""
-    user, pw = os.environ.get("BASIC_AUTH_USER"), os.environ.get("BASIC_AUTH_PASS")
-    if not (user and pw):
+# ------------------------------------------------------------- login (admin + view-only)
+import hashlib
+from flask import session
+
+_ADMIN = lambda: (os.environ.get("BASIC_AUTH_USER"), os.environ.get("BASIC_AUTH_PASS"))
+_VIEWER = lambda: (os.environ.get("VIEWER_USER"), os.environ.get("VIEWER_PASS"))
+app.secret_key = os.environ.get("SECRET_KEY") or hashlib.sha256(
+    ("lp|" + "|".join(x or "" for x in (*_ADMIN(), *_VIEWER()))).encode()).hexdigest()
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  SESSION_COOKIE_SECURE=bool(os.environ.get("VERCEL")),
+                  PERMANENT_SESSION_LIFETIME=dt.timedelta(hours=12))
+
+
+def _match(u, p, pair):
+    return bool(pair[0] and pair[1]) and hmac.compare_digest(u or "", pair[0]) and hmac.compare_digest(p or "", pair[1])
+
+
+def _login_role(u, p):
+    if _match(u, p, _ADMIN()):
         return "admin"
-    a = request.authorization
-    if not a:
-        return None
-    if hmac.compare_digest(a.username or "", user) and hmac.compare_digest(a.password or "", pw):
-        return "admin"
-    vu, vp = os.environ.get("VIEWER_USER"), os.environ.get("VIEWER_PASS")
-    if vu and vp and hmac.compare_digest(a.username or "", vu) and hmac.compare_digest(a.password or "", vp):
+    if _match(u, p, _VIEWER()):
         return "viewer"
     return None
 
 
+def _role():
+    """Role of the current request: admin (full), viewer (read-only) or None (not signed in).
+    A signed login cookie is used first; HTTP Basic credentials still work for scripts.
+    If no admin login is configured the site is open (local use)."""
+    if not (_ADMIN()[0] and _ADMIN()[1]):
+        return "admin"
+    r = session.get("role")
+    if r in ("admin", "viewer"):
+        return r
+    a = request.authorization
+    return _login_role(a.username, a.password) if a else None
+
+
 @app.before_request
 def _gate():
-    if request.path == "/healthz":
+    if request.path in ("/healthz", "/api/login", "/api/logout"):
         return None
     role = _role()
-    if role is None:
-        return Response("Login required", 401, {"WWW-Authenticate": 'Basic realm="Leadership Portal"'})
     g.role = role
+    if role is None:
+        if request.path == "/":
+            return None                                   # index() shows the login page
+        return jsonify(error="Please sign in."), 401
     if role == "viewer" and (request.method not in ("GET", "HEAD") or request.path.startswith("/api/export")):
         return jsonify(error="View-only login: you cannot upload, edit or export. Ask an admin."), 403
+
+
+@app.post("/api/login")
+def api_login():
+    d = request.get_json(silent=True) or {}
+    role = _login_role(str(d.get("username", "")).strip(), str(d.get("password", "")))
+    if not role:
+        import time
+        time.sleep(0.8)                                   # slows down password guessing
+        return jsonify(error="Wrong username or password."), 401
+    session.clear()
+    session.permanent = True
+    session["role"], session["user"] = role, str(d.get("username", "")).strip()
+    return jsonify(role=role, user=session["user"])
+
+
+@app.post("/api/logout")
+def api_logout():
+    session.clear()
+    return jsonify(ok=True)
 
 
 @app.after_request
@@ -276,6 +318,8 @@ def _save_upload_copy(data, filename):
 # ------------------------------------------------------------- pages and state
 @app.get("/")
 def index():
+    if g.role is None:
+        return send_from_directory(app.static_folder, "login.html")
     return send_from_directory(app.static_folder, "index.html")
 
 
@@ -294,7 +338,7 @@ def state():
             .group_by(invoices.c.month_no)) if r[0]}
         plan = _get_setting(conn, "plan", {})
         hist = _history(conn, rows, months, fy)
-    return jsonify({"role": getattr(g, "role", "admin"), "months": months, "actuals": actuals, "engagements": rows, "owner_names": names,
+    return jsonify({"role": getattr(g, "role", "admin"), "auth": bool(_ADMIN()[0] and _ADMIN()[1]), "user": session.get("user", ""), "has_viewer": bool(_VIEWER()[0] and _VIEWER()[1]), "months": months, "actuals": actuals, "engagements": rows, "owner_names": names,
                     "owners": owners, "invoice_counts": counts, "plan": plan, "prior_year": py,
                     "history": hist["rows"], "hist_months": hist["months"], "inv_lite": hist["inv"], "exp_lite": hist["exp"]})
 

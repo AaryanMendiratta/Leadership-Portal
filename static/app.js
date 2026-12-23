@@ -17,6 +17,7 @@ function toast(msg, err) {
 async function api(url, opts) {
   const r = await fetch(url, opts); let j = {};
   try { j = await r.json(); } catch (e) {}
+  if (r.status === 401) { location.reload(); throw new Error("Session expired. Please sign in again."); }
   if (!r.ok) throw new Error(j.error || "Request failed");
   return j;
 }
@@ -43,7 +44,15 @@ async function load() { S = await api("/api/state"); await ensureInv(); buildIdx
 let _roleObs;
 function applyRole() {
   const v = S.role === "viewer"; document.body.classList.toggle("viewer", v);
-  if (!v) return;
+  const wrap = $("#authWrap"); wrap.hidden = !S.auth;
+  if (S.auth) {
+    const nm = S.user ? esc(S.user) : (v ? "Viewer" : "Admin");
+    $("#authMenu").innerHTML = `<div class="who"><b>${nm}</b><br><span>${v ? "View-only access" : "Admin access"}</span></div>
+      ${v ? '<button id="adminLoginBtn">Admin login</button>' : ""}<button id="logoutBtn">Log out</button>`;
+    $("#logoutBtn").onclick = async () => { await fetch("/api/logout", {method: "POST"}); location.reload(); };
+    const ab = $("#adminLoginBtn"); if (ab) ab.onclick = () => { $("#authMenu").hidden = true; $("#lerr").textContent = ""; $("#lu").value = ""; $("#lp").value = ""; $("#loginDlg").showModal(); $("#lu").focus(); };
+  }
+  if (!v) { const t = $("#roleTag"); if (t) t.remove(); return; }
   $("#actualsSel").disabled = true;
   if (!$("#roleTag")) $(".tools").insertAdjacentHTML("afterbegin", '<span id="roleTag" class="roletag">View-only access</span>');
   const lock = () => {
@@ -51,6 +60,14 @@ function applyRole() {
   };
   lock(); if (!_roleObs) { _roleObs = new MutationObserver(lock); _roleObs.observe(document.querySelector("main"), {childList: true, subtree: true}); }
 }
+$("#authBtn").onclick = e => { e.stopPropagation(); const m = $("#authMenu"); m.hidden = !m.hidden; };
+document.addEventListener("click", e => { const m = $("#authMenu"); if (m && !m.hidden && !e.target.closest("#authWrap")) m.hidden = true; });
+$("#lcancel").onclick = () => $("#loginDlg").close();
+$("#loginForm").onsubmit = async e => {
+  e.preventDefault(); $("#lerr").textContent = ""; $("#lgo").disabled = true;
+  try { const r = await fetch("/api/login", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({username: $("#lu").value, password: $("#lp").value})}); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Could not sign in"); location.reload(); }
+  catch (x) { $("#lerr").textContent = x.message; $("#lgo").disabled = false; }
+};
 
 // ---------------------------------------------------------------- shell
 function setActualsSelect() {
