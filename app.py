@@ -3,13 +3,14 @@
 Local use: SQLite file (portal.db). AWS use: set DATABASE_URL to an RDS PostgreSQL URL.
 """
 import datetime as dt
+import hmac
 import io
 import json
 import os
 import re
 from collections import defaultdict
 
-from flask import Flask, Response, jsonify, request, send_file, send_from_directory
+from flask import Flask, Response, g, jsonify, request, send_file, send_from_directory
 from sqlalchemy import (Column, Float, ForeignKey, Integer, MetaData, String, Table, Text, UniqueConstraint,
                         create_engine, delete, func, insert, select, update)
 
@@ -111,18 +112,33 @@ app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
 
 
 # ------------------------------------------------------------- optional password
-def _check_auth():
+def _role():
+    """admin = BASIC_AUTH_USER/PASS (full access). viewer = VIEWER_USER/VIEWER_PASS (read-only).
+    Returns None when the login is wrong. If no admin login is configured the site is open (local use)."""
     user, pw = os.environ.get("BASIC_AUTH_USER"), os.environ.get("BASIC_AUTH_PASS")
     if not (user and pw):
-        return True
+        return "admin"
     a = request.authorization
-    return bool(a and a.username == user and a.password == pw)
+    if not a:
+        return None
+    if hmac.compare_digest(a.username or "", user) and hmac.compare_digest(a.password or "", pw):
+        return "admin"
+    vu, vp = os.environ.get("VIEWER_USER"), os.environ.get("VIEWER_PASS")
+    if vu and vp and hmac.compare_digest(a.username or "", vu) and hmac.compare_digest(a.password or "", vp):
+        return "viewer"
+    return None
 
 
 @app.before_request
 def _gate():
-    if request.path != "/healthz" and not _check_auth():
+    if request.path == "/healthz":
+        return None
+    role = _role()
+    if role is None:
         return Response("Login required", 401, {"WWW-Authenticate": 'Basic realm="Leadership Portal"'})
+    g.role = role
+    if role == "viewer" and (request.method not in ("GET", "HEAD") or request.path.startswith("/api/export")):
+        return jsonify(error="View-only login: you cannot upload, edit or export. Ask an admin."), 403
 
 
 @app.after_request
@@ -278,7 +294,7 @@ def state():
             .group_by(invoices.c.month_no)) if r[0]}
         plan = _get_setting(conn, "plan", {})
         hist = _history(conn, rows, months, fy)
-    return jsonify({"months": months, "actuals": actuals, "engagements": rows, "owner_names": names,
+    return jsonify({"role": getattr(g, "role", "admin"), "months": months, "actuals": actuals, "engagements": rows, "owner_names": names,
                     "owners": owners, "invoice_counts": counts, "plan": plan, "prior_year": py,
                     "history": hist["rows"], "hist_months": hist["months"], "inv_lite": hist["inv"], "exp_lite": hist["exp"]})
 

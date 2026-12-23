@@ -132,3 +132,7 @@ ul.call{margin:6px 0 0;padding-left:18px;line-height:1.55}
 .fit{width:100%;min-height:200px}.fit svg{display:block}
 
 svg text.hl{paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}
+
+.roletag{background:#FBE9E9;color:#C00000;border:1px solid #C00000;padding:3px 8px;font-size:12px;font-weight:700;margin-right:8px}
+body.viewer #uploadBtn,body.viewer #exportBtn,body.viewer #namesBtn,body.viewer #iadd,body.viewer #tab-inputs button,body.viewer #tab-invoices tbody button,body.viewer #tab-sob .mapbtn{display:none!important}
+body.viewer #tab-sob .chartbox table.xl select{display:none}

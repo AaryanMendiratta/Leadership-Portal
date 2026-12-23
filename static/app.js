@@ -39,7 +39,18 @@ async function ensureInv() {
     S.inv_lite = inv; if (!(S.exp_lite && S.exp_lite.length)) S.exp_lite = exp;
   } catch (e) { S.inv_lite = S.inv_lite || []; }
 }
-async function load() { S = await api("/api/state"); await ensureInv(); buildIdx(); }
+async function load() { S = await api("/api/state"); await ensureInv(); buildIdx(); applyRole(); }
+let _roleObs;
+function applyRole() {
+  const v = S.role === "viewer"; document.body.classList.toggle("viewer", v);
+  if (!v) return;
+  $("#actualsSel").disabled = true;
+  if (!$("#roleTag")) $(".tools").insertAdjacentHTML("afterbegin", '<span id="roleTag" class="roletag">View-only access</span>');
+  const lock = () => {
+    document.querySelectorAll("#tab-inputs input, #tab-inputs textarea, #tab-inputs select:not(#ownerSel), #tab-invoices tbody input, #tab-invoices tbody select, #tab-sob .mapbtn, #tab-sob table select").forEach(e => { if (!e.disabled) e.disabled = true; });
+  };
+  lock(); if (!_roleObs) { _roleObs = new MutationObserver(lock); _roleObs.observe(document.querySelector("main"), {childList: true, subtree: true}); }
+}
 
 // ---------------------------------------------------------------- shell
 function setActualsSelect() {
