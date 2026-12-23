@@ -138,15 +138,12 @@ def _login_role(u, p):
 
 def _role():
     """Role of the current request: admin (full), viewer (read-only) or None (not signed in).
-    A signed login cookie is used first; HTTP Basic credentials still work for scripts.
+    Only the signed login cookie counts.
     If no admin login is configured the site is open (local use)."""
     if not (_ADMIN()[0] and _ADMIN()[1]):
         return "admin"
-    r = session.get("role")
-    if r in ("admin", "viewer"):
-        return r
-    a = request.authorization
-    return _login_role(a.username, a.password) if a else None
+    r = session.get("role")          # browsers remembering an old pop-up login are ignored on purpose,
+    return r if r in ("admin", "viewer") else None   # so that "Log out" really signs you out
 
 
 @app.before_request
